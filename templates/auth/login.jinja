@@ -1,13 +1,10 @@
 {% extends "simple.jinja" %}
-{% block head %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/korean.css') }}" />
-{% endblock %}
 {% block content %}
 <h1>Log in</h1>
 {% for message in get_flashed_messages() %}
 <p role="alert">{{ message }}</p>
 {% endfor %}
-<form method="post" class="reader-form">
+<form method="post" class="stacked-form">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
   <label>Email <input type="email" name="email" autocomplete="username" required /></label>
   <label>Password <input type="password" name="password" autocomplete="current-password" required /></label>

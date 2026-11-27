@@ -9,13 +9,11 @@ import secrets
 from flask import Flask, Response, abort, current_app, render_template, request, session
 from jinja2 import select_autoescape
 
-from server import auth, db, korean
-from server.i18n import translate, url_for
+from server import auth, db, korean, writing
 from server.meta import Metadata
 
 
 ANON_BROWSER_CACHE_CONTROL = "public, max-age=0, must-revalidate"
-ANON_CDN_CACHE_CONTROL = "public, s-maxage=300, stale-while-revalidate=60"
 PRIVATE_CACHE_CONTROL = "private, no-store, max-age=0"
 
 BASE_CSP = (
@@ -47,7 +45,7 @@ def create_app(config=None) -> Flask:
     app.jinja_env.autoescape = select_autoescape(
         ("html", "htm", "xml", "xhtml", "svg", "jinja"), default_for_string=True
     )
-    app.jinja_env.globals.update(csrf_token=get_csrf_token, url_for=url_for, _=translate)
+    app.jinja_env.globals["csrf_token"] = get_csrf_token
     manifest_path = Path(app.static_folder) / "manifest.json"
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
 
@@ -61,6 +59,7 @@ def create_app(config=None) -> Flask:
     app.before_request(protect_forms)
     app.register_blueprint(auth.bp)
     app.register_blueprint(korean.bp)
+    app.register_blueprint(writing.bp)
     auth.setup(app)
     app.teardown_appcontext(db.close_clients)
     app.after_request(add_security_headers)
@@ -75,21 +74,27 @@ def get_csrf_token():
 
 
 def protect_forms():
-    if request.blueprint not in {"auth", "korean"}:
+    if request.blueprint == "writing":
+        if request.method in {"GET", "HEAD", "OPTIONS"}:
+            return
+    elif request.blueprint not in {"auth", "korean"}:
         return
     if not current_app.secret_key:
         abort(503)
     if request.method in {"GET", "HEAD", "OPTIONS"}:
         return
-    request.max_content_length = 24 * 1024
+    request.max_content_length = (512 if request.blueprint == "writing" else 24) * 1024
     expected = session.get("csrf_token")
     provided = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token")
     if not expected or not provided or not hmac.compare_digest(expected.encode(), provided.encode()):
         abort(403)
 
 
-def index() -> str:
-    return render_template("index.jinja", **Metadata().serialize())
+def index():
+    articles = writing.homepage_writings()
+    return render_template(
+        "index.jinja", **Metadata().serialize(), writings=articles, can_write=writing.can_write()
+    ), 503 if articles is None else 200
 
 
 def add_security_headers(response: Response) -> Response:
@@ -124,9 +129,6 @@ def cache_pages(response: Response) -> Response:
     response.headers["Cache-Control"] = (
         ANON_BROWSER_CACHE_CONTROL if cacheable else PRIVATE_CACHE_CONTROL
     )
-    if cacheable:
-        response.headers["CDN-Cache-Control"] = ANON_CDN_CACHE_CONTROL
-        response.headers["Vercel-CDN-Cache-Control"] = ANON_CDN_CACHE_CONTROL
     response.vary.add("Cookie")
     return response
 

@@ -1,0 +1,23 @@
+{% extends "simple.jinja" %}
+{% block content %}
+<p><small><a href="{{ url_for('index', _anchor='writing') }}">Home</a></small></p>
+<h1>Manage writing</h1>
+<p><a href="{{ url_for('writing.create') }}">New writing</a></p>
+{% if writings %}
+{% set statuses = {"listed": "Published", "unlisted": "Unlisted", "shared": "Shared privately", "draft": "Draft"} %}
+<ul>
+  {% for writing in writings %}
+  <li>
+    <a href="{{ writing_url(writing) }}">{{ writing.title }}</a>
+    <small>
+      {{ statuses[writing_visibility(writing)] }} ·
+      <a href="{{ url_for('writing.update', id=writing.id) }}" aria-label="Edit {{ writing.title }}">Edit</a> ·
+      <a href="{{ url_for('writing.delete', id=writing.id) }}" aria-label="Delete {{ writing.title }}">Delete</a>
+    </small>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p>No writing yet.</p>
+{% endif %}
+{% endblock %}

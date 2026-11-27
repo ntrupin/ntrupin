@@ -1,0 +1,92 @@
+{% extends "korean/base.jinja" %}
+
+{% macro session_fields() %}
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+<input type="hidden" name="session_id" value="{{ study.id }}" />
+<input type="hidden" name="position" value="{{ study.position }}" />
+<input type="hidden" name="phase" value="{{ study.phase }}" />
+{% endmacro %}
+
+{% macro example() %}
+<section class="vocabulary-example" aria-label="In context">
+  <p lang="ko">{{ selected_example.sentence }}</p>
+  <p>{{ selected_example.translation }}</p>
+  {% if selected_example.explanation %}<p class="vocabulary-usage">{{ selected_example.explanation }}</p>{% endif %}
+  {% if passage %}
+  <small><a href="{{ url_for('korean.reader', document_id=passage) }}">{{ selected_example.title }}</a></small>
+  {% elif selected_example.provenance == 'generated' %}
+  <small>Practice example</small>
+  {% endif %}
+</section>
+{% endmacro %}
+
+{% block reader_content %}
+<h1>Vocabulary</h1>
+{% if error %}<p role="alert" class="reader-message">{{ error }}</p>{% endif %}
+
+{% if not item %}
+  {% if study and study.phase == 'complete' %}<p role="status">Session complete.</p>{% endif %}
+  <form method="post" class="stacked-form" data-busy="Preparing vocabulary…">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="hidden" name="action" value="start" />
+    <button type="submit">Start a session</button>
+  </form>
+{% else %}
+  <p class="vocabulary-position">{{ study.position + 1 }} of {{ study['items']|length }}</p>
+  {% if study.phase != 'production' or item.exercise.kind != 'cloze' %}
+  <h2 class="vocabulary-word" lang="ko">{{ item.headword }}</h2>
+  {% endif %}
+
+  {% if study.phase == 'recall' %}
+    <form method="post" class="stacked-form">
+      {{ session_fields() }}
+      <input type="hidden" name="action" value="reveal" />
+      <label>Recall the English meaning
+        <input type="text" name="answer" maxlength="{{ answer_limit }}" value="{{ draft }}" autocomplete="off" autofocus />
+      </label>
+      <button type="submit">Reveal meaning</button>
+    </form>
+  {% elif study.phase == 'revealed' %}
+    <p class="vocabulary-meaning">{{ item.meaning }}</p>
+    {% if study.response and study.response.answer %}
+    <p class="vocabulary-usage">Your answer was “{{ study.response.answer }}”</p>
+    {% endif %}
+    {{ example() }}
+    <form method="post" class="vocabulary-actions">
+      {{ session_fields() }}
+      <input type="hidden" name="action" value="recall" />
+      <button type="submit" name="result" value="yes">I recalled it</button>
+      <button type="submit" name="result" value="no">Still learning</button>
+    </form>
+  {% elif study.phase == 'production' %}
+    <p class="vocabulary-meaning">{{ item.meaning }}</p>
+    {% if item.exercise.kind == 'cloze' %}
+    <p class="vocabulary-cloze" lang="ko">{{ item.exercise.prompt }}</p>
+    <p>{{ selected_example.translation }}</p>
+    {% else %}
+    <p>{{ item.exercise.prompt }}</p>
+    {% endif %}
+    <form method="post" class="stacked-form" data-busy="Checking answer…">
+      {{ session_fields() }}
+      <input type="hidden" name="action" value="grade" />
+      <label>{% if item.exercise.kind == 'cloze' %}Fill the gap in Korean{% if item.exercise.register == 'polite' %} (polite 요 form){% elif item.exercise.register == 'formal' %} (formal polite speech){% elif item.exercise.register == 'casual' %} (casual speech){% endif %}{% else %}Write one sentence in Korean{% endif %}
+        <input type="text" name="answer" lang="ko" maxlength="{{ answer_limit }}" value="{{ draft }}" autocomplete="off" required autofocus />
+      </label>
+      <button type="submit">Check answer</button>
+    </form>
+  {% elif study.phase == 'feedback' %}
+    <section class="reader-feedback" aria-label="Feedback">
+      <p lang="ko">{{ study.response.answer }}</p>
+      <p><strong>{{ 'Correct' if study.response.result.correct else 'Try this' }}</strong></p>
+      <p>{{ study.response.result.feedback }}</p>
+    </section>
+    {{ example() }}
+    <form method="post" class="vocabulary-actions">
+      {{ session_fields() }}
+      <input type="hidden" name="action" value="next" />
+      <button type="submit">{{ 'Finish session' if study.position + 1 == study['items']|length else 'Next word' }}</button>
+    </form>
+  {% endif %}
+{% endif %}
+<p class="vocabulary-credit"><a href="{{ source_url }}">Learner vocabulary list</a> by the National Institute of Korean Language (2003), KOGL Type 1.</p>
+{% endblock %}

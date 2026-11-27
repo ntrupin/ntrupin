@@ -1,5 +1,6 @@
 """Reader persistence through the request's authenticated Supabase client."""
 
+from contextlib import contextmanager
 from hashlib import sha256
 from uuid import uuid4
 
@@ -45,8 +46,23 @@ def _cached_document(user_id, content_hash, version):
 
 
 def _catalog(user_id):
-    return (db.get().table("korean_concepts").select("kind,form,sense,meaning")
+    rows = (db.get().table("korean_concepts").select("kind,form,sense,meaning")
             .eq("user_id", user_id).order("created_at", desc=True).limit(40).execute().data)
+    return [_display_concept(row) for row in rows]
+
+
+def _display_concept(row):
+    family = llm.grammar_family(row["kind"], row["form"], row["sense"])
+    return family.identity() if family else row
+
+
+def _concept_rows(user_id, concepts):
+    forms = sorted(set(llm.legacy_grammar_forms(concepts)) | {item.form for item in concepts if item.kind == "lexical"})
+    legacy = [row for start in range(0, len(forms), 60)
+              for row in db.get().table("korean_concepts").select("kind,form,sense,meaning,created_at,id")
+              .eq("user_id", user_id).in_("form", forms[start:start + 60]).execute().data]
+    legacy.sort(key=lambda row: (row["created_at"], row["id"]))
+    return llm.concept_rows(concepts, legacy)
 
 
 def _release_claim(user_id, lease):
@@ -55,6 +71,17 @@ def _release_claim(user_id, lease):
          .eq("lease", lease).execute())
     except (APIError, HTTPError):
         current_app.logger.warning("Korean Reader could not release an analysis claim.")
+
+
+@contextmanager
+def claim_operation(user_id, key, busy_message):
+    lease = str(uuid4())
+    if not _rpc("claim_import", {"p_hash": key, "p_version": "operation", "p_lease": lease}):
+        raise llm.ReaderError(f"{busy_message} Try again in a moment.")
+    try:
+        yield
+    finally:
+        _release_claim(user_id, lease)
 
 
 def ingest(user_id, title, text, source):
@@ -81,7 +108,7 @@ def ingest(user_id, title, text, source):
             "p_text": text,
             "p_source": source,
             "p_translation": analysis.translation,
-            "p_concepts": llm.concept_rows(analysis.concepts),
+            "p_concepts": _concept_rows(user_id, analysis.concepts),
             "p_annotations": [annotation.model_dump() for annotation in analysis.annotations],
         })
         if not document_id:
@@ -119,7 +146,7 @@ def add_word_glosses(user_id, doc):
         concepts, annotations = llm.fill_word_gaps(current["original_text"], gaps, _catalog(user_id), model=llm.model_name())
         saved = _rpc("add_word_glosses", {
             "p_document": doc["id"], "p_lease": lease,
-            "p_concepts": llm.concept_rows(concepts), "p_annotations": [item.model_dump() for item in annotations],
+            "p_concepts": _concept_rows(user_id, concepts), "p_annotations": [item.model_dump() for item in annotations],
         })
         if not saved:
             raise llm.ReaderError("The word gloss request expired. Please try again.")
@@ -138,7 +165,7 @@ def concept_details(user_id, annotations):
             for row in _owned(table, user_id).in_(column, ids[start:start + 80]).execute().data
         }
 
-    concepts = rows_by_id("korean_concepts", "id")
+    concepts = {concept_id: _display_concept(row) for concept_id, row in rows_by_id("korean_concepts", "id").items()}
     knowledge = rows_by_id("korean_user_knowledge", "concept_id")
     return {
         concept_id: {
@@ -157,7 +184,7 @@ def set_recognition(user_id, concept_id, state):
     if not _first(_owned("korean_concepts", user_id).eq("id", concept_id)):
         return False
     (db.get().table("korean_user_knowledge").upsert(
-        {"user_id": user_id, "concept_id": concept_id, "recognition_state": state},
+        {"user_id": user_id, "concept_id": concept_id, "recognition_state": state, "recognition_manual": True},
         on_conflict="user_id,concept_id",
     ).execute())
     return True
@@ -177,6 +204,21 @@ def create_practice(user_id, document_id, exercises):
     return db.get().table("korean_practice_sessions").insert({
         "user_id": user_id, "document_id": document_id, "exercises": exercises,
     }).execute().data[0]["id"]
+
+
+def open_practice(user_id, document_id, document):
+    with claim_operation(user_id, f"practice:{document_id}", "Practice is already being prepared."):
+        latest = _first(_owned("korean_practice_sessions", user_id).eq("document_id", document_id)
+                        .order("created_at", desc=True).order("id", desc=True))
+        if latest:
+            completed = len(attempts(user_id, latest["id"]))
+            if completed < len(latest["exercises"]):
+                return latest["id"], completed
+        annotations = document["analysis"]["annotations"]
+        targets = practice_targets(annotations, concept_details(user_id, annotations))
+        if not targets:
+            raise llm.ReaderError("This passage has no concepts available to practice.")
+        return create_practice(user_id, document_id, llm.generate_practice(document, targets)), 0
 
 
 def practice(user_id, session_id, document_id):

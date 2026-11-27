@@ -11,16 +11,16 @@
   <p>{{ attempt.result.feedback }}</p>
 </section>
 {% if position + 1 < count %}
-<a class="reader-button" href="{{ url_for('korean.exercise', document_id=document_id, session_id=session_id, position=position + 1) }}">Next exercise</a>
+<a class="button-link" href="{{ url_for('korean.exercise', document_id=document_id, session_id=session_id, position=position + 1) }}">Next exercise</a>
 {% else %}
-<a class="reader-button" href="{{ url_for('korean.reader', document_id=document_id) }}#practice">Finish practice</a>
+<a class="button-link" href="{{ url_for('korean.reader', document_id=document_id) }}#practice">Finish practice</a>
 {% endif %}
 {% else %}
 {% if error %}<p class="reader-message" role="alert">{{ error }}</p>{% endif %}
-<form class="reader-form" method="post" data-busy="Checking answer…">
+<form class="stacked-form" method="post" data-busy="Checking answer…">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
   <label>Your answer
-    <input type="text" name="answer" lang="ko" maxlength="{{ limit }}" value="{{ draft }}" required autocomplete="off" />
+      <input type="text" name="answer" lang="ko" maxlength="{{ limit }}" value="{{ draft }}" required autocomplete="off" autofocus />
   </label>
   <button type="submit">Check answer</button>
 </form>

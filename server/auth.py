@@ -6,10 +6,8 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import click
-from flask import Blueprint, current_app, flash, g, redirect, render_template, request, session
+from flask import Blueprint, current_app, flash, g, redirect, render_template, request, session, url_for
 from werkzeug.exceptions import HTTPException
-
-from server.i18n import url_for, base_endpoint, translate
 
 from server import db, meta
 
@@ -25,7 +23,6 @@ def _clear_supabase_session() -> None:
     session.pop(SESSION_REFRESH_TOKEN_KEY, None)
     session.pop(SESSION_USER_ID_KEY, None)
     session.pop(SESSION_USER_EMAIL_KEY, None)
-    session.pop("bootstrap_admin_seeded", None)
 
 def _set_session_user(user_id: str | None, email: str | None) -> None:
     if user_id:
@@ -138,63 +135,15 @@ def load_logged_in_user():
     g.user = None
     if not current_app.secret_key:
         return
-    # Static assets and logout do not need role/group queries. Preserve the
-    # tokens for logout even if the normal identity refresh would fail.
-    if base_endpoint(request.endpoint) in {"static", "auth.logout"}:
+    # Preserve the tokens for logout even if the normal identity refresh fails.
+    if request.endpoint in {"static", "auth.logout"}:
         return
     auth_user = _load_user_from_session()
     if not auth_user:
         _clear_supabase_session()
         return
 
-    user_email = (auth_user.email or "").strip().lower()
-    is_bootstrap_admin = db.is_bootstrap_admin_email(user_email)
-    if is_bootstrap_admin and not session.get("bootstrap_admin_seeded"):
-        try:
-            db.upsert_user_role(auth_user.id, "admin")
-            session["bootstrap_admin_seeded"] = True
-        except Exception:
-            pass
-
-    role: str | None = None
-    group_ids: list[int] = []
-    needs_groups = base_endpoint(request.blueprint) in {"writing", "projects"} or base_endpoint(request.endpoint) == "cv"
-
-    try:
-        role = db.get_user_role(auth_user.id)
-        if needs_groups:
-            group_ids = db.get_user_group_ids(auth_user.id)
-    except Exception:
-        role = None
-        group_ids = []
-
-    is_admin = role == "admin" or is_bootstrap_admin
-    if is_admin and role != "admin":
-        try:
-            db.upsert_user_role(auth_user.id, "admin")
-            role = "admin"
-        except Exception:
-            pass
-    effective_role = "admin" if is_admin else (role or "member")
-
-    if needs_groups and not group_ids:
-        try:
-            db.sync_default_role_group(
-                user_id=auth_user.id,
-                role=effective_role,
-                created_by=auth_user.id,
-            )
-            group_ids = db.get_user_group_ids(auth_user.id)
-        except Exception:
-            pass
-
-    g.user = {
-        "id": auth_user.id,
-        "email": user_email,
-        "role": effective_role,
-        "is_admin": is_admin,
-        "group_ids": group_ids,
-    }
+    g.user = {"id": auth_user.id}
 
 @bp.route("/login/", methods=["GET", "POST"])
 def login():
@@ -211,11 +160,11 @@ def login():
                 }
             )
         except Exception:
-            flash(translate("Incorrect email or password."))
+            flash("Incorrect email or password.")
             return redirect(url_for("auth.login", next=destination))
 
         if not auth_response.session:
-            flash(translate("Login failed."))
+            flash("Login failed.")
             return redirect(url_for("auth.login", next=destination))
 
         session.clear()
@@ -246,7 +195,7 @@ def _login_destination(target: str) -> str | None:
         endpoint, values = adapter.match(parsed.path, method="GET")
     except (HTTPException, ValueError):
         return None
-    if base_endpoint(endpoint) == "auth.login":
+    if endpoint == "auth.login":
         return None
     return url_for(endpoint, **values)
 
@@ -267,12 +216,12 @@ def logout():
     except AuthApiError as exc:
         if exc.code not in {"session_not_found", "refresh_token_not_found", "refresh_token_already_used", "user_not_found"}:
             current_app.logger.warning("Supabase session revocation failed during logout.")
-            return translate("Could not sign out. Please try again."), 503
+            return "Could not sign out. Please try again.", 503
     except Exception:
         # Keep the session so the user can retry revocation; never silently
         # claim a successful logout when the auth service is unavailable.
         current_app.logger.warning("Supabase session revocation failed during logout.")
-        return translate("Could not sign out. Please try again."), 503
+        return "Could not sign out. Please try again.", 503
     session.clear()
     return redirect(url_for("index"))
 
@@ -286,42 +235,17 @@ def login_required(view):
         return view(**kwargs)
     return wrapped_view
 
-def role_required(view, required_role: str):
-    @functools.wraps(view)
-    def wrapped_view(**kwargs):
-        if g.user is None:
-            return "Forbidden", 403
-        user_role = g.user.get("role")
-        if user_role != required_role:
-            return "Forbidden", 403
-        # Service-key operations must also verify the account with Auth instead
-        # of relying only on identity cached in the signed Flask cookie.
-        try:
-            verified = db.get().auth.get_user(session.get(SESSION_ACCESS_TOKEN_KEY))
-            if not verified or not verified.user or verified.user.id != g.user["id"]:
-                return "Forbidden", 403
-        except Exception:
-            return "Forbidden", 403
-        return view(**kwargs)
-    return wrapped_view
-
-def admin_required(view):
-    return role_required(view, "admin")
-
 @click.command("create-auth-user")
 @click.argument("email")
 @click.argument("password")
-@click.option("--admin", is_flag=True, default=False, help="Assign admin role.")
-def create_auth_user(email: str, password: str, admin: bool) -> None:
+def create_auth_user(email: str, password: str) -> None:
+    """Create a sign-in account. Writing admins are set in SUPABASE_ADMIN_EMAILS."""
     normalized_email = email.strip().lower()
     try:
-        user = db.create_auth_user(normalized_email, password)
-        role = "admin" if admin else "member"
-        db.upsert_user_role(user.id, role)
-        db.sync_default_role_group(user_id=user.id, role=role, created_by=user.id)
-        click.echo(f"Created auth user: {normalized_email}")
+        db.create_auth_user(normalized_email, password)
     except Exception as exc:
-        click.echo(f"Failed to create user: {exc}")
+        raise click.ClickException(f"Failed to create user: {exc}") from exc
+    click.echo(f"Created auth user: {normalized_email}")
 
 def setup(app):
     app.cli.add_command(create_auth_user)

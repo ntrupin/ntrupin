@@ -1,5 +1,6 @@
 {% extends "simple.jinja" %}
 {% block content %}
+      <h1>Noah Trupin</h1>
       <p>I'm a software engineer at Optiver.</p>
       <p>
         In the past, I researched
@@ -8,4 +9,25 @@
         <a href="https://arxiv.org/abs/2505.01399">robot learning</a>.
       </p>
       {% if g.user %}<p><a href="{{ url_for('korean.library') }}">Korean Reader</a></p>{% endif %}
+      {% if writings %}
+      <section class="home-writing" aria-labelledby="writing">
+        <h2 id="writing">Writing</h2>
+        <ul>
+          {% for writing in writings %}
+          <li><a href="{{ writing_url(writing) }}">{{ writing.title }}</a></li>
+          {% endfor %}
+        </ul>
+      </section>
+      {% endif %}
+      {% if g.user %}
+      <footer class="home-account">
+        {% if can_write %}
+        <small><a href="{{ url_for('writing.manage') }}">Manage writing</a></small>
+        {% endif %}
+        <form action="{{ url_for('auth.logout') }}" method="post">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+          <button class="text-button" type="submit">Log out</button>
+        </form>
+      </footer>
+      {% endif %}
 {% endblock %}

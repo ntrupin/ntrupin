@@ -5,7 +5,10 @@
 {% endblock %}
 {% block content %}
 <nav class="reader-nav" aria-label="Korean Reader">
-  <a href="{{ url_for('korean.library') }}" {% if request.endpoint == 'korean.library' %}aria-current="page"{% endif %}>Korean Reader</a>
+  <div class="reader-nav-links">
+    <a href="{{ url_for('korean.library') }}" {% if request.endpoint == 'korean.library' %}aria-current="page"{% endif %}>Korean Reader</a>
+    <a href="{{ url_for('korean.vocabulary') }}" {% if request.endpoint == 'korean.vocabulary' %}aria-current="page"{% endif %}>Vocabulary</a>
+  </div>
   <form action="{{ url_for('auth.logout') }}" method="post">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
     <button class="text-button" type="submit">Log out</button>

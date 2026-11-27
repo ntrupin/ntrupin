@@ -1,74 +1,36 @@
-{% macro form_for(object, available_groups=[], selected_group_ids=[], show_group_selector=true) %}
-{% if object is mapping %}
-{% set title_value = object.get("title") or "" %}
-{% set summary_value = object.get("summary") or "" %}
-{% set content_value = object.get("content") or "" %}
-{% set pinned_value = object.get("pinned", false) %}
-{% set public_value = object.get("public", false) %}
-{% set listed_value = object.get("listed", false) %}
-{% else %}
-{% set title_value = (object.title or "") if object and object.title is defined else "" %}
-{% set summary_value = (object.summary or "") if object and object.summary is defined else "" %}
-{% set content_value = (object.content or "") if object and object.content is defined else "" %}
-{% set pinned_value = object.pinned if object and object.pinned is defined else false %}
-{% set public_value = object.public if object and object.public is defined else false %}
-{% set listed_value = object.listed if object and object.listed is defined else false %}
-{% endif %}
-<form method="post" class="form-block">
+{% extends "simple.jinja" %}
+{% block content %}
+<p><small><a href="{{ url_for('writing.manage') }}">Manage writing</a></small></p>
+<h1>{{ "Edit writing" if writing else "New writing" }}</h1>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<form method="post" class="stacked-form writing-form">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-
-  <label class="field">
-    <span class="field-label">{{ _("Title") }}</span>
-    <input name="title" id="title" value="{{ title_value }}" class="input" required />
+  <label>Title <input name="title" value="{{ article_title }}" maxlength="180" required /></label>
+  <label>
+    Markdown
+    <textarea name="content" rows="16" aria-describedby="markdown-hint" required>{{ '\n' }}{{ content }}</textarea>
   </label>
-
-  <label class="field">
-    <span class="field-label">{{ _("Summary") }}</span>
-    <textarea name="summary" id="summary" class="input textarea-small">{{ summary_value }}</textarea>
-  </label>
-
-  <label class="field">
-    <span class="field-label">{{ _("Content") }}</span>
-    <textarea name="content" id="content" class="input textarea-large">{{ content_value }}</textarea>
-  </label>
-
-  <label class="choice">
-    <input type="checkbox" name="pinned" id="pinned" class="checkbox" {{ "checked" if pinned_value == true }} />
-    <span>{{ _("Pinned") }}</span>
-  </label>
-
-  <label class="choice">
-    <input type="checkbox" name="public" id="public" class="checkbox" {{ "checked" if public_value == true }} />
-    <span>{{ _("Public") }}</span>
-  </label>
-
-  <label class="choice">
-    <input type="checkbox" name="listed" id="listed" class="checkbox" aria-describedby="listed-help" {{ "checked" if listed_value }} />
-    <span>{{ _("Listed") }}</span>
-  </label>
-  <p id="listed-help" class="field-help">{{ _("Show in the writing index for logged-out visitors. Signed-in users can still see entries they have permission to access.") }}</p>
-
-  {% if show_group_selector and available_groups %}
-  {% set group_select_size = available_groups|length %}
-  {% if group_select_size > 6 %}
-  {% set group_select_size = 6 %}
-  {% endif %}
-  <label class="field">
-    <span class="field-label">{{ _("Allowed groups") }}</span>
-    <select name="group_ids" id="group_ids" class="input" multiple size="{{ group_select_size }}">
-      {% for group in available_groups %}
-      <option
-        value="{{ group.id }}"
-        {{ "selected" if group.id in selected_group_ids or group.id|string in selected_group_ids }}
-      >
-        {{ group.name }}
-      </option>
+  <small id="markdown-hint">Use <code>##</code> for sections and <code>[^1]</code> for notes. Define each note on its own line with <code>[^1]: Note text.</code></small>
+  <label>
+    Visibility
+    <select name="visibility" required>
+      {% for value, label in visibility_options.items() %}
+      <option value="{{ value }}"{% if value == visibility %} selected{% endif %}>{{ label }}</option>
       {% endfor %}
     </select>
-    <span class="field-help">{{ _("Leave empty for owner-only access when Public is unchecked.") }}</span>
   </label>
-  {% endif %}
-
-  <button type="submit" class="button">{{ _("Save") }}</button>
+  <fieldset class="writing-readers" aria-describedby="reader-hint">
+    <legend>Readers</legend>
+    {% for id, email in accounts.items() %}
+    <label><input type="checkbox" name="reader_ids" value="{{ id }}"{% if id in reader_ids %} checked{% endif %} /> {{ email }}</label>
+    {% else %}
+    <p>No other accounts are available.</p>
+    {% endfor %}
+    <small id="reader-hint">With Specific people selected, send readers the article link. They’ll need to sign in with the selected account.</small>
+  </fieldset>
+  <button type="submit">Save writing</button>
 </form>
-{% endmacro %}
+{% if writing %}
+<p><small><a href="{{ url_for('writing.delete', id=writing.id) }}">Delete article</a></small></p>
+{% endif %}
+{% endblock %}

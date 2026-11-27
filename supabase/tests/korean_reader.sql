@@ -136,4 +136,31 @@ begin
 end
 $$;
 
+do $$
+declare
+    legacy_id uuid;
+    canonical_id uuid;
+    stored jsonb;
+    causal_annotations jsonb := '[{"surface":"바뀌었기 때문인","concept_refs":[0]}]';
+begin
+    stored := public.korean_resolve_annotations(
+        '[{"key":"construction:-기때문:reason","alias_keys":[],
+           "kind":"construction","form":"-기 때문","sense":"reason","meaning":"States the cause."}]',
+        causal_annotations);
+    legacy_id := (stored#>>'{0,concept_ids,0}')::uuid;
+    insert into public.korean_user_knowledge (concept_id, recognition_state) values (legacy_id, 'known');
+
+    stored := public.korean_resolve_annotations(
+        '[{"key":"construction:-기때문이다:reason","alias_keys":["construction:-기때문:reason"],
+           "kind":"construction","form":"-기 때문이다","sense":"reason","meaning":"Gives the reason."}]',
+        causal_annotations);
+    canonical_id := (stored#>>'{0,concept_ids,0}')::uuid;
+    if canonical_id is null or canonical_id is distinct from legacy_id or not exists (
+        select 1 from public.korean_user_knowledge where concept_id = canonical_id and recognition_state = 'known'
+    ) then
+        raise exception 'Canonical causal construction did not retain the legacy concept and its knowledge';
+    end if;
+end
+$$;
+
 rollback;

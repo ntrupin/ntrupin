@@ -1,40 +1,26 @@
-{% extends "base.jinja" %}
-{% block content %}
-{% include "partials/mathjax.jinja" %}
-<section class="post-page article-page">
-  {% if can_edit %}
-  <a class="utility-button" href="{{ url_for('writing.update', id=writing.id) }}">{{ _("Edit") }}</a>
-  {% endif %}
-
-  <h1 lang="en" class="title post-title">{{ writing.title }}</h1>
-  <div class="post-meta-row">
-    <p class="post-date">
-      {{ format_date(writing.published_at) }}
-      {% if writing.published_at != writing.updated_at %}
-      | {{ _("Updated") }} {{ format_date(writing.updated_at) }}
-      {% endif %}
-    </p>
-  </div>
-
-  {% if writing.pinned == true or writing.public == false or visibility_groups %}
-  <p class="badge-line post-badges">
-    {% if writing.pinned == true %}<span class="badge">{{ _("Pinned") }}</span>{% endif %}
-    {% if visibility_groups %}
-    <span class="badge badge-private">{{ _("Groups:") }} {{ visibility_groups | join(", ") }}</span>
-    {% elif writing.public == false %}
-    <span class="badge badge-private">{{ _("Private") }}</span>
-    {% endif %}
-  </p>
-  {% endif %}
-
-  <div class="article-shell" data-sidenote-root data-toc-root>
-    <aside class="toc-rail" data-toc-column data-title="{{ _('On this page') }}" aria-label="{{ _('Table of contents') }}"></aside>
-    <article lang="en" class="prose" data-article-body>
-      {{ writing.html | sanitize_html }}
-    </article>
-    <aside class="sidenote-rail" data-sidenote-column aria-label="{{ _('Sidenotes') }}"></aside>
-  </div>
-</section>
+{% extends "simple.jinja" %}
+{% block main_attributes %} class="article-page"{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/article.css') }}" />
 <script defer src="{{ url_for('static', filename='js/article_toc.js') }}"></script>
 <script defer src="{{ url_for('static', filename='js/sidenotes.js') }}"></script>
+{% endblock %}
+{% block content %}
+<header class="article-header">
+  <p class="article-navigation">
+    <a href="{{ url_for('index', _anchor='writing') }}">Writing</a>
+    {% if can_edit %}<a href="{{ url_for('writing.update', id=writing.id) }}">Edit</a>{% endif %}
+  </p>
+  <h1>{{ writing.title }}</h1>
+  {% if not writing.public %}
+  <p><small>{{ "Shared privately" if writing_visibility(writing) == "shared" else "Private draft" }}</small></p>
+  {% endif %}
+</header>
+<div class="article-shell">
+  <nav class="toc-rail" data-toc-column aria-label="Table of contents" hidden></nav>
+  <article class="article-body" data-article-body>
+    {{ article_html | safe }}
+  </article>
+  <aside class="sidenote-rail" data-sidenote-column aria-label="Sidenotes" hidden></aside>
+</div>
 {% endblock %}

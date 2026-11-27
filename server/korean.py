@@ -8,6 +8,7 @@ from httpx import HTTPError
 from postgrest.exceptions import APIError
 
 from server import korean_analysis as llm, korean_store as store
+from server import korean_vocabulary as vocab
 from server.auth import login_required
 from server.meta import Metadata
 
@@ -44,6 +45,48 @@ def _library(**context):
 @bp.get("/", strict_slashes=False)
 def library():
     return _library()
+
+
+@bp.route("/vocabulary", methods=["GET", "POST"])
+def vocabulary():
+    user_id = g.user["id"]
+    study = vocab.current_session(user_id)
+    error = None
+    if request.method == "POST":
+        action = request.form.get("action", "")
+        try:
+            if action == "start":
+                vocab.begin(user_id)
+            elif study and request.form.get("session_id") == study["id"] and (
+                request.form.get("position") == str(study["position"]) and request.form.get("phase") == study["phase"]
+            ):
+                value = request.form.get("result") if action == "recall" else request.form.get("answer", "")
+                if action == "grade" and study["phase"] == "production" and (
+                    study["items"][study["position"]]["exercise"]["kind"] != "cloze"
+                ):
+                    with store.claim_operation(user_id, f"vocabulary-answer:{study['id']}:{study['position']}",
+                                               "This answer is already being checked."):
+                        if vocab.current_session(user_id) == study:
+                            vocab.step(study, action, value)
+                else:
+                    vocab.step(study, action, value)
+        except llm.ReaderError as exc:
+            error = str(exc)
+        else:
+            return redirect(url_for("korean.vocabulary"), code=303)
+
+    active = study and study["phase"] != "complete"
+    item = study["items"][study["position"]] if active else None
+    source_url = vocab.SOURCE_URL
+    example = item["example"] if item else None
+    if item and study["phase"] in {"production", "feedback"}:
+        example = item.get("production_example") or example
+    passage = example.get("document_id") if example and study["phase"] in {"revealed", "feedback"} else None
+    if passage:
+        passage = passage if store.document(user_id, passage) else None
+    return _page("vocabulary", "Vocabulary · Korean Reader", study=study, item=item, selected_example=example, error=error,
+                 source_url=source_url, passage=passage, answer_limit=llm.MAX_ANSWER,
+                 draft=request.form.get("answer", "")), 422 if error else 200
 
 
 @bp.post("/documents")
@@ -135,17 +178,11 @@ def knowledge(concept_id):
 @bp.post("/documents/<uuid:document_id>/practice")
 def start_practice(document_id):
     document = _document(document_id)
-    annotations = document["analysis"]["annotations"]
-    concepts = store.concept_details(g.user["id"], annotations)
     try:
-        targets = store.practice_targets(annotations, concepts)
-        if not targets:
-            raise llm.ReaderError("This passage has no concepts available to practice.")
-        exercises = llm.generate_practice(document, targets)
-        session_id = store.create_practice(g.user["id"], str(document_id), exercises)
+        session_id, position = store.open_practice(g.user["id"], str(document_id), document)
     except llm.ReaderError as exc:
         return _reader(document, error=str(exc)), 422
-    return redirect(url_for("korean.exercise", document_id=document_id, session_id=session_id, position=0), code=303)
+    return redirect(url_for("korean.exercise", document_id=document_id, session_id=session_id, position=position), code=303)
 
 
 @bp.route("/documents/<uuid:document_id>/practice/<uuid:session_id>/<int:position>", methods=["GET", "POST"])
@@ -165,8 +202,11 @@ def exercise(document_id, session_id, position):
         try:
             if attempt is None:
                 answer = llm.validate_answer(request.form.get("answer", ""))
-                result = llm.evaluate(item, answer)
-                store.record_attempt(str(session_id), position, answer, result.model_dump())
+                with store.claim_operation(user_id, f"practice-answer:{session_id}:{position}",
+                                           "This answer is already being checked."):
+                    if position not in store.attempts(user_id, str(session_id)):
+                        result = llm.evaluate(item, answer)
+                        store.record_attempt(str(session_id), position, answer, result.model_dump())
         except llm.ReaderError as exc:
             error = str(exc)
         else:

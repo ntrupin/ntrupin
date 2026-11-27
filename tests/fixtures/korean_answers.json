@@ -1,0 +1,114 @@
+[
+  {
+    "id": "alternate-word-order",
+    "answer": "이 책을 도서관에서 읽고 싶어요.",
+    "correct": true,
+    "look_for": "Keep natural alternate word order.",
+    "exercise": {
+      "kind": "production",
+      "prompt": "Say you want to read this book at the library. Use the Korean desire construction -고 싶다. Use polite conversational -요 speech.",
+      "constraints": "Conveys desire to read this book at the library and includes -고 싶다. Subject and object particles may be omitted where natural. Use 해요체.",
+      "alternatives": [
+        "도서관에서 이 책을 읽고 싶어요."
+      ]
+    }
+  },
+  {
+    "id": "optional-particle",
+    "answer": "도서관에서 이 책 읽고 싶어요.",
+    "correct": true,
+    "look_for": "The omitted object particle is natural in speech.",
+    "exercise": {
+      "kind": "production",
+      "prompt": "Say you want to read this book at the library. Use the Korean desire construction -고 싶다. Use polite conversational -요 speech.",
+      "constraints": "Conveys desire to read this book at the library and includes -고 싶다. Subject and object particles may be omitted where natural. Use 해요체.",
+      "alternatives": [
+        "도서관에서 이 책을 읽고 싶어요."
+      ]
+    }
+  },
+  {
+    "id": "register-free",
+    "answer": "도서관에서 이 책을 읽고 싶습니다.",
+    "correct": true,
+    "look_for": "Formal speech is acceptable when none is required.",
+    "exercise": {
+      "kind": "production",
+      "prompt": "Say you want to read this book at the library. Use the Korean desire construction -고 싶다.",
+      "constraints": "Conveys desire to read this book at the library and includes -고 싶다. Subject and object particles may be omitted where natural.",
+      "alternatives": [
+        "도서관에서 이 책을 읽고 싶어요."
+      ]
+    }
+  },
+  {
+    "id": "required-register",
+    "answer": "도서관에서 이 책 읽고 싶어.",
+    "correct": false,
+    "look_for": "The meaning and construction are right, but the explicitly required -요 level is missing.",
+    "exercise": {
+      "kind": "production",
+      "prompt": "Say you want to read this book at the library. Use the Korean desire construction -고 싶다. Use polite conversational -요 speech.",
+      "constraints": "Conveys desire to read this book at the library and includes -고 싶다. Subject and object particles may be omitted where natural. Use 해요체.",
+      "alternatives": [
+        "도서관에서 이 책을 읽고 싶어요."
+      ]
+    }
+  },
+  {
+    "id": "conversational-intensifier",
+    "answer": "도서관에서 이 책을 참 읽고 싶어요.",
+    "correct": true,
+    "look_for": "An added intensifier and slightly awkward order still meet the task. Suggest a more idiomatic phrasing if helpful.",
+    "exercise": {
+      "kind": "production",
+      "prompt": "Say you want to read this book at the library. Use the Korean desire construction -고 싶다. Use polite conversational -요 speech.",
+      "constraints": "Conveys desire to read this book at the library and includes -고 싶다. Subject and object particles may be omitted where natural. Use 해요체.",
+      "alternatives": [
+        "도서관에서 이 책을 읽고 싶어요."
+      ]
+    }
+  },
+  {
+    "id": "missing-construction",
+    "answer": "도서관에서 이 책을 읽을 거예요.",
+    "correct": false,
+    "look_for": "The sentence is grammatical but gives a plan instead of using the required desire construction.",
+    "exercise": {
+      "kind": "production",
+      "prompt": "Say you want to read this book at the library. Use the Korean desire construction -고 싶다. Use polite conversational -요 speech.",
+      "constraints": "Conveys desire to read this book at the library and includes -고 싶다. Subject and object particles may be omitted where natural. Use 해요체.",
+      "alternatives": [
+        "도서관에서 이 책을 읽고 싶어요."
+      ]
+    }
+  },
+  {
+    "id": "malformed-ending",
+    "answer": "도서관에서 이 책을 읽 싶어요.",
+    "correct": false,
+    "look_for": "The intended meaning is clear, but the required connective -고 has been omitted.",
+    "exercise": {
+      "kind": "production",
+      "prompt": "Say you want to read this book at the library. Use the Korean desire construction -고 싶다. Use polite conversational -요 speech.",
+      "constraints": "Conveys desire to read this book at the library and includes -고 싶다. Subject and object particles may be omitted where natural. Use 해요체.",
+      "alternatives": [
+        "도서관에서 이 책을 읽고 싶어요."
+      ]
+    }
+  },
+  {
+    "id": "equivalent-construction",
+    "answer": "비가 와서 산책을 못 했어요.",
+    "correct": true,
+    "look_for": "An equally natural way to express the same cause is acceptable when the visible prompt names no required form.",
+    "exercise": {
+      "kind": "production",
+      "prompt": "Write one polite Korean sentence saying you could not go for a walk because it rained.",
+      "constraints": "The sample uses -기 때문에 to give the reason.",
+      "alternatives": [
+        "비가 왔기 때문에 산책을 못 했어요."
+      ]
+    }
+  }
+]

@@ -9,11 +9,13 @@ document.querySelectorAll("form[data-busy], form[data-confirm]").forEach((form) 
     if (form.dataset.busy) {
       button.textContent = form.dataset.busy;
       button.disabled = true;
+      form.setAttribute("aria-busy", "true");
     }
   });
   window.addEventListener("pageshow", () => {
     button.textContent = label;
     button.disabled = false;
+    form.removeAttribute("aria-busy");
   });
 });
 
@@ -57,10 +59,11 @@ if (readerData) {
   const details = document.getElementById("inspection-details");
   const status = document.getElementById("inspection-status");
   const conceptList = document.getElementById("inspection-concepts");
+  const conceptSection = document.getElementById("inspection-concept-section");
   const related = document.getElementById("inspection-related");
+  const relatedList = document.getElementById("inspection-related-list");
   const closeButton = dialog.querySelector('button[aria-label="Close explanation"]');
   let activeSpan;
-  let activeId;
   let updating = false;
 
   function isUnknown(id) {
@@ -82,7 +85,7 @@ if (readerData) {
   }
 
   function showTooltip(span, event) {
-    if (dialog.open) return;
+    if (dialog.open || getSelection()?.type === "Range") return;
     hideTooltip();
     tooltip.textContent = annotations[ranked(span.ids)[0]].gloss;
     tooltip.hidden = false;
@@ -123,8 +126,11 @@ if (readerData) {
       }
       if (!response.ok) throw new Error("Request failed");
       concept.recognition = (await response.json()).recognition;
-      button.textContent = stateLabel(concept);
-      button.setAttribute("aria-label", `${button.textContent}: ${concept.form}`);
+      const visibleButton = conceptList.querySelector(`[data-concept-id="${concept.id}"]`);
+      if (visibleButton) {
+        visibleButton.textContent = stateLabel(concept);
+        visibleButton.setAttribute("aria-label", `${visibleButton.textContent}: ${concept.form}`);
+      }
       spans.forEach((span) => span.element.classList.toggle("is-unknown", span.ids.some(isUnknown)));
       status.textContent = recognition === "known" ? "Marked known." : "Marked learning.";
     } catch {
@@ -137,56 +143,73 @@ if (readerData) {
   }
 
   function showAnnotation(id, expanded) {
-    activeId = id;
     const annotation = annotations[id];
+    const overlapping = ranked(annotations.flatMap((other, index) => (
+      index !== id && other.start < annotation.end && other.end > annotation.start ? [index] : []
+    )));
+    const contained = overlapping.filter((index) => (
+      annotations[index].start >= annotation.start && annotations[index].end <= annotation.end
+    ));
+    const conceptIds = new Set([id, ...contained].flatMap((index) => annotations[index].concept_ids));
     document.getElementById("inspection-surface").textContent = annotation.surface;
     document.getElementById("inspection-gloss").textContent = annotation.gloss;
     document.getElementById("inspection-breakdown").textContent = annotation.breakdown;
     document.getElementById("inspection-explanation").textContent = annotation.explanation;
     status.textContent = "";
+    details.hidden = !(annotation.breakdown || annotation.explanation);
     details.open = expanded;
     conceptList.replaceChildren();
 
-    annotation.concept_ids.forEach((conceptId) => {
+    conceptIds.forEach((conceptId) => {
       const concept = concepts[conceptId];
       if (!concept) return;
       const item = document.createElement("li");
       const label = document.createElement("span");
       const form = document.createElement("strong");
+      const meaning = document.createElement("span");
       const button = document.createElement("button");
       form.lang = "ko";
       form.textContent = concept.form;
-      label.append(form, ` · ${concept.meaning}`);
+      meaning.textContent = concept.meaning;
+      label.append(form, meaning);
       button.type = "button";
-      button.className = "text-button";
+      button.className = "text-button inspection-action";
+      button.dataset.conceptId = conceptId;
       button.textContent = stateLabel(concept);
       button.setAttribute("aria-label", `${button.textContent}: ${concept.form}`);
       button.addEventListener("click", () => updateKnowledge(concept, button));
       item.append(label, button);
       conceptList.append(item);
     });
+    conceptSection.hidden = !conceptList.childElementCount;
 
-    related.replaceChildren();
-    ranked(activeSpan.ids).filter((other) => other !== activeId).slice(0, 4).forEach((other) => {
+    relatedList.replaceChildren();
+    overlapping.forEach((other) => {
+      const item = document.createElement("li");
       const button = document.createElement("button");
       const surface = document.createElement("span");
+      const label = document.createElement("span");
       surface.lang = "ko";
       surface.textContent = annotations[other].surface;
       button.type = "button";
-      button.append(surface, ` · ${annotations[other].gloss}`);
+      button.className = "text-button";
+      label.append(surface, ` · ${annotations[other].gloss}`);
+      button.append(label);
       button.addEventListener("click", () => {
         if (updating) return;
         showAnnotation(other, details.open);
         document.getElementById("inspection-surface").focus();
       });
-      related.append(button);
+      item.append(button);
+      relatedList.append(item);
     });
-    related.hidden = !related.childElementCount;
+    related.hidden = !relatedList.childElementCount;
   }
 
   function openInspection(span, expanded) {
     hideTooltip();
     activeSpan = span;
+    related.open = false;
     showAnnotation(ranked(span.ids)[0], expanded);
     dialog.showModal();
     closeButton.focus();
@@ -196,8 +219,12 @@ if (readerData) {
     span.element.addEventListener("pointerenter", (event) => {
       if (event.pointerType !== "touch") showTooltip(span, event);
     });
-    span.element.addEventListener("pointerleave", hideTooltip);
-    span.element.addEventListener("focus", (event) => showTooltip(span, event));
+    span.element.addEventListener("pointerleave", () => {
+      if (!span.element.matches(":focus-visible")) hideTooltip();
+    });
+    span.element.addEventListener("focus", (event) => {
+      if (span.element.matches(":focus-visible")) showTooltip(span, event);
+    });
     span.element.addEventListener("blur", hideTooltip);
     span.element.addEventListener("click", (event) => {
       if (getSelection()?.type === "Range") return;

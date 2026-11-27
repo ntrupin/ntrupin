@@ -41,13 +41,22 @@
     <h2 id="inspection-surface" lang="ko" tabindex="-1"></h2>
     <form method="dialog"><button type="submit" aria-label="Close explanation">Close</button></form>
   </div>
-  <p id="inspection-gloss"></p>
-  <details id="inspection-details">
-    <summary>Details</summary>
+  <div class="inspection-context">
+    <h3>In context</h3>
+    <p id="inspection-gloss"></p>
+  </div>
+  <details id="inspection-details" class="inspection-section">
+    <summary>Grammar</summary>
     <p id="inspection-breakdown"></p>
     <p id="inspection-explanation"></p>
+  </details>
+  <section id="inspection-concept-section" class="inspection-section" aria-labelledby="inspection-concept-heading">
+    <h3 id="inspection-concept-heading">Concepts</h3>
     <ul id="inspection-concepts"></ul>
-    <nav id="inspection-related" aria-label="Related explanations" hidden></nav>
+  </section>
+  <details id="inspection-related" class="inspection-section" hidden>
+    <summary>Related annotations</summary>
+    <ul id="inspection-related-list"></ul>
   </details>
   <p id="inspection-status" role="status"></p>
 </dialog>

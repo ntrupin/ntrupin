@@ -1,121 +1,70 @@
 (() => {
-  const root = document.querySelector("[data-toc-root]");
-  if (!root) return;
+  const article = document.querySelector("[data-article-body]");
+  const toc = document.querySelector("[data-toc-column]");
+  if (!article || !toc) return;
 
-  const article = root.querySelector("[data-article-body]");
-  const tocColumn = root.querySelector("[data-toc-column]");
-  if (!article || !tocColumn) return;
+  const headings = [...article.querySelectorAll("h2, h3, h4, h5, h6")]
+    .filter((heading) => !heading.closest(".footnote"));
+  if (!headings.length) return;
 
-  const headings = Array.from(article.querySelectorAll("h2, h3, h4"));
-  if (headings.length === 0) {
-    tocColumn.hidden = true;
-    return;
-  }
-
-  const slugCounts = new Map();
-
-  const slugify = (value) => {
-    const normalized = value
-      .toLowerCase()
-      .trim()
-      .replace(/[^a-z0-9\s-]/g, "")
-      .replace(/\s+/g, "-")
-      .replace(/-+/g, "-");
-    return normalized || "section";
-  };
-
-  for (const heading of headings) {
-    if (heading.id) continue;
-    const base = slugify(heading.textContent || "");
-    const count = slugCounts.get(base) || 0;
-    slugCounts.set(base, count + 1);
-    heading.id = count === 0 ? base : `${base}-${count + 1}`;
-  }
-
+  const ids = new Set([...document.querySelectorAll("[id]")].map((element) => element.id));
   const title = document.createElement("p");
-  title.className = "toc-title";
-  title.textContent = tocColumn.dataset.title || "On this page";
-
-  const list = document.createElement("ol");
-  list.className = "toc-list";
-
-  const linkMap = new Map();
-  const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  title.textContent = "On this page";
+  const list = document.createElement("ul");
+  const levels = [{ level: 0, list }];
+  const links = new Map();
 
   for (const heading of headings) {
+    if (!heading.id) {
+      const base = heading.textContent.toLowerCase().trim()
+        .replace(/[^\p{L}\p{N}\s-]/gu, "").replace(/[\s-]+/g, "-") || "section";
+      let id = base;
+      for (let i = 2; ids.has(id); i++) id = `${base}-${i}`;
+      heading.id = id;
+      ids.add(id);
+    }
+
+    const level = Number(heading.tagName[1]);
+    while (levels.length > 1 && levels.at(-1).level > level) levels.pop();
+    if (levels.at(-1).level < level && levels.at(-1).list.lastElementChild) {
+      const nested = document.createElement("ul");
+      levels.at(-1).list.lastElementChild.append(nested);
+      levels.push({ level, list: nested });
+    } else if (levels.length === 1) {
+      levels[0].level = level;
+    }
+
     const item = document.createElement("li");
-    item.className = "toc-item";
-    item.dataset.level = heading.tagName.toLowerCase();
-
     const link = document.createElement("a");
-    link.href = `#${heading.id}`;
-    link.className = "toc-link";
-    link.textContent = heading.textContent || heading.id;
-    link.addEventListener("click", (event) => {
-      event.preventDefault();
-      heading.scrollIntoView({
-        behavior: prefersReducedMotion ? "auto" : "smooth",
-        block: "start",
-      });
-      if (window.history && window.history.replaceState) {
-        window.history.replaceState(null, "", `#${heading.id}`);
-      }
-      setActive(heading);
-    });
-
-    item.appendChild(link);
-    list.appendChild(item);
-    linkMap.set(heading, link);
+    link.href = `#${encodeURIComponent(heading.id)}`;
+    link.textContent = heading.textContent.trim() || heading.id;
+    item.append(link);
+    levels.at(-1).list.append(item);
+    links.set(heading, link);
   }
 
-  const stick = document.createElement("div");
-  stick.className = "toc-stick";
-  stick.appendChild(title);
-  stick.appendChild(list);
-  tocColumn.appendChild(stick);
+  toc.append(title, list);
+  toc.hidden = false;
 
-  const setActive = (heading) => {
-    for (const link of linkMap.values()) {
-      link.dataset.active = "false";
-    }
-    const activeLink = linkMap.get(heading);
-    if (activeLink) activeLink.dataset.active = "true";
-  };
-
-  const ACTIVE_OFFSET_PX = 140;
-  let activeHeading = null;
-  let frameRequested = false;
-
-  const updateActiveFromScroll = () => {
-    const targetY = window.scrollY + ACTIVE_OFFSET_PX;
-    let nextActive = headings[0];
-
+  let active;
+  let frame;
+  const updateActive = () => {
+    frame = null;
+    let next = headings[0];
     for (const heading of headings) {
-      if (heading.offsetTop <= targetY) {
-        nextActive = heading;
-      } else {
-        break;
-      }
+      if (heading.getBoundingClientRect().top > 140) break;
+      next = heading;
     }
-
-    if (nextActive !== activeHeading) {
-      activeHeading = nextActive;
-      setActive(nextActive);
-    }
+    if (next === active) return;
+    links.get(active)?.removeAttribute("aria-current");
+    links.get(next).setAttribute("aria-current", "location");
+    active = next;
   };
-
   const scheduleUpdate = () => {
-    if (frameRequested) return;
-    frameRequested = true;
-    window.requestAnimationFrame(() => {
-      frameRequested = false;
-      updateActiveFromScroll();
-    });
+    if (frame == null) frame = requestAnimationFrame(updateActive);
   };
-
   window.addEventListener("scroll", scheduleUpdate, { passive: true });
   window.addEventListener("resize", scheduleUpdate, { passive: true });
   window.addEventListener("load", scheduleUpdate, { once: true });
-
-  updateActiveFromScroll();
+  scheduleUpdate();
 })();

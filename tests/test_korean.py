@@ -1,5 +1,7 @@
 import json
+from contextlib import nullcontext
 import re
+import unicodedata
 import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -18,6 +20,8 @@ SURFACE = "말하려고"
 OTHER = "말하려고 했는데 못 했어"
 BASE = f"/korean/documents/{DOCUMENT}"
 EXERCISE = f"{BASE}/practice/{PRACTICE}/0"
+SONG_CONTRAST = "노래가 바뀐 건 아닌데"
+SONG_INFERENCE = "내 기분이나 생각이 바뀌었기 때문인 것 같다"
 
 
 def analysis():
@@ -48,6 +52,11 @@ def exercise(kind="production"):
 
 
 class AnalysisTests(unittest.TestCase):
+    def test_song_examples_are_fixtures_only(self):
+        for prompt in (llm.ANALYSIS_PROMPT, llm.WORD_PROMPT):
+            self.assertNotIn(SONG_CONTRAST, prompt)
+            self.assertNotIn(SONG_INFERENCE, prompt)
+
     def test_code_point_spans_and_overlap(self):
         result = llm.validate_spans(TEXT, analysis())
         segments = llm.render_segments(TEXT, [item.model_dump() for item in result.annotations])
@@ -71,6 +80,17 @@ class AnalysisTests(unittest.TestCase):
         with self.assertRaises(llm.AnalysisOutputError):
             llm.validate_spans(TEXT, result)
 
+    def test_repeated_surface_can_be_resolved_by_occurrence_and_deduplicated(self):
+        result = analysis()
+        result.annotations[0].occurrence = 1  # Exact offsets take precedence over a conflicting ordinal.
+        second = result.annotations[0].model_copy(update={"start": 0, "end": 1, "occurrence": 1})
+        result.annotations.extend([second, second])
+        checked = llm.validate_spans(TEXT, result)
+        self.assertEqual(len(checked.annotations), 3)
+        self.assertEqual(checked.annotations[0].start, TEXT.index(SURFACE))
+        self.assertEqual(checked.annotations[-1].start, TEXT.rindex(SURFACE))
+        self.assertNotIn("occurrence", checked.annotations[-1].model_dump())
+
     def test_missing_surface_and_invalid_concept_references(self):
         for update in ({"surface": "존재하지 않는 말"}, {"concept_refs": [-1]}):
             with self.subTest(update=update), self.assertRaises(llm.AnalysisOutputError):
@@ -85,6 +105,63 @@ class AnalysisTests(unittest.TestCase):
         canonical, alternate, distinct = llm.concept_rows([concept, alias, other_sense])
         self.assertIn(alternate["key"], canonical["alias_keys"])
         self.assertNotEqual(canonical["key"], distinct["key"])
+
+    def test_causal_inflections_share_identity_while_inference_remains_independent(self):
+        models = [llm.Concept(kind="construction", form=form, sense=sense, meaning="Gives a reason.", aliases=[])
+                  for form, sense in [("-기 때문이다", "reason"), ("-기 때문에", "cause"), ("–기 때문인", "causal")]]
+        inference = llm.Concept(kind="construction", form="-(으)ㄴ 것 같다", sense="inference",
+                                meaning="Expresses a tentative inference.", aliases=["-기 때문에"])
+        rows = llm.concept_rows([*models, inference], legacy=[
+            {"kind": "construction", "form": "-기 때문", "sense": "reason"},
+            {"kind": "construction", "form": "-기 때문에", "sense": "cause"},
+        ])
+        self.assertEqual({row["key"] for row in rows[:3]}, {"construction:-기때문이다:reason"})
+        self.assertEqual([row["alias_keys"] for row in rows[:3]], [["construction:-기때문:reason"]] * 3)
+        self.assertNotEqual(rows[3]["key"], rows[0]["key"])
+        self.assertEqual(rows[3]["alias_keys"], [])
+
+    def test_past_marker_and_adnominal_ending_are_distinct(self):
+        concepts = [llm.Concept(kind="morphology", form=form, sense=sense, meaning=meaning, aliases=[])
+                    for form, sense, meaning in [
+                        ("-었-", "completed action", "Occurred in the past."),
+                        ("-(으)ㄴ", "adnominal", "Modifies a noun."),
+                    ]]
+        past, adnominal = llm.concept_rows(concepts)
+        self.assertEqual(past["key"], "morphology:-았/었-:past")
+        self.assertIn("context", past["meaning"])
+        self.assertEqual(adnominal["key"], "morphology:-(으)ㄴ:adnominal")
+
+    def test_topic_particle_in_geon_does_not_merge_with_adnominal_eun(self):
+        topic = llm.Concept(kind="particle", form="-은", sense="topic", meaning="Marks topic.", aliases=[])
+        adnominal = llm.Concept(kind="morphology", form="-은", sense="adnominal", meaning="Modifies a noun.", aliases=[])
+        topic_row, adnominal_row = llm.concept_rows([topic, adnominal])
+        self.assertEqual(topic_row["key"], "particle:-은/는:topic")
+        self.assertEqual(adnominal_row["key"], "morphology:-은:adnominal")
+
+    def test_connective_allomorphs_share_ids_only_within_the_same_function(self):
+        concepts = [llm.Concept(kind="construction", form=form, sense=sense, meaning="Clause connection", aliases=[])
+                    for form, sense in [("-아서", "cause"), ("-어서", "reason"), ("-어서", "sequence"),
+                                        ("-ㄴ데", "contrast"), ("-은데", "background")]]
+        reason_a, reason_b, sequence, contrast, background = llm.concept_rows(concepts)
+        self.assertEqual(reason_a["key"], reason_b["key"])
+        self.assertNotEqual(reason_a["key"], sequence["key"])
+        self.assertNotEqual(contrast["key"], background["key"])
+
+    def test_song_examples_keep_separate_annotations_for_nested_and_overlapping_forms(self):
+        for text, surfaces in [
+            (SONG_CONTRAST, [SONG_CONTRAST, "바뀐", "건", "아닌데"]),
+            (SONG_INFERENCE, [SONG_INFERENCE, "바뀌었", "바뀌었기 때문인", "인 것 같다"]),
+        ]:
+            with self.subTest(text=text):
+                annotations = [{"start": text.index(surface), "end": text.index(surface) + len(surface)}
+                               for surface in surfaces]
+                segments = llm.render_segments(text, annotations)
+                self.assertEqual("".join(segment["text"] for segment in segments), text)
+                for index, surface in enumerate(surfaces):
+                    self.assertEqual("".join(segment["text"] for segment in segments
+                                             if index in segment["annotation_ids"]), surface)
+                self.assertTrue(all(0 in segment["annotation_ids"] for segment in segments))
+        self.assertTrue(any(len(segment["annotation_ids"]) == 3 for segment in segments))
 
     @patch.dict("os.environ", {"OPENAI_API_KEY": "mock"})
     @patch("server.korean_analysis.OpenAI")
@@ -111,6 +188,33 @@ class AnalysisTests(unittest.TestCase):
 
     @patch.dict("os.environ", {"OPENAI_API_KEY": "mock"})
     @patch("server.korean_analysis.OpenAI")
+    def test_two_offset_failures_keep_grounded_phrases_and_send_uncovered_words_to_gap_pass(self, client):
+        invalid = analysis()
+        invalid.annotations[0].start = 0
+        parse = client.return_value.__enter__.return_value.responses.parse
+        parse.return_value = SimpleNamespace(status="completed", output_parsed=invalid, usage=None)
+        with patch.object(llm, "fill_word_gaps", return_value=([], [])) as fill:
+            result = llm.analyze(TEXT, [], model=llm.DEFAULT_MODEL)
+        self.assertEqual(parse.call_count, 2)
+        self.assertEqual([item.surface for item in result.annotations], [OTHER])
+        self.assertEqual(result.concepts, [invalid.concepts[1]])
+        self.assertEqual(result.annotations[0].concept_refs, [0])
+        self.assertIn((TEXT.rindex(SURFACE), TEXT.rindex(SURFACE) + len(SURFACE)), fill.call_args.args[1])
+
+    @patch.dict("os.environ", {"OPENAI_API_KEY": "mock"})
+    @patch("server.korean_analysis.OpenAI")
+    def test_malformed_text_is_rejected_and_retry_obeys_shared_budget(self, client):
+        parse = client.return_value.__enter__.return_value.responses.parse
+        invalid = analysis().model_copy(update={"translation": "broken\x00 output"})
+        parse.return_value = SimpleNamespace(status="completed", output_parsed=invalid, usage=None)
+        with patch.object(llm, "monotonic", side_effect=[10, 16]), self.assertRaises(llm.ReaderError):
+            llm._structured(llm.PassageAnalysis, "Test instructions", {}, "test",
+                            model=llm.DEFAULT_MODEL, max_output=100, deadline=15)
+        parse.assert_called_once()
+        self.assertEqual(parse.call_args.kwargs["timeout"], 5)
+
+    @patch.dict("os.environ", {"OPENAI_API_KEY": "mock"})
+    @patch("server.korean_analysis.OpenAI")
     def test_word_pass_retries_omissions_and_covers_each_occurrence(self, client):
         result = analysis()
         gaps = llm.missing_words(TEXT, [(4, 8), (4, 4 + len(OTHER))])
@@ -133,14 +237,17 @@ class AnalysisTests(unittest.TestCase):
     @patch("server.korean_analysis.OpenAI")
     def test_practice_validates_types_and_maps_targets_from_stored_analysis(self, client):
         parse = client.return_value.__enter__.return_value.responses.parse
-        def response(kinds):
+        def response(kinds, reveal=False):
             data = {key: value for key, value in exercise().items() if key not in {"kind", "concept_ids"}}
-            batch = llm.PracticeBatch(exercises=[llm.Exercise(**data, kind=kind, target_refs=[0])
-                                                 for kind in kinds])
+            batch = llm.PracticeBatch(exercises=[llm.Exercise(
+                **(data | {"prompt": f"Item {index} ____" + (" (말하려고 했어요.)" if reveal else "")}),
+                kind=kind, target_refs=[0]
+            ) for index, kind in enumerate(kinds)])
             return SimpleNamespace(status="completed", output_parsed=batch, usage=None)
         kinds = ["cloze", "cloze", "transformation", "production", "production"]
-        parse.side_effect = [response(["cloze"] * 5), response(kinds)]
+        parse.side_effect = [response(kinds, reveal=True), response(kinds)]
         batch = llm.generate_practice(document(), [{"id": CONCEPT, "form": "말하다"}])
+        self.assertEqual(parse.call_count, 2)
         self.assertEqual([item["kind"] for item in batch], kinds)
         self.assertTrue(all(item["concept_ids"] == [CONCEPT] for item in batch))
         self.assertIn("going to tell", parse.call_args.kwargs["input"])
@@ -149,9 +256,14 @@ class AnalysisTests(unittest.TestCase):
     @patch("server.korean_analysis._structured")
     def test_cloze_accepts_listed_alternative_and_production_uses_model(self, structured):
         self.assertTrue(llm.evaluate(exercise("cloze"), "말하려고 했어요.").correct)
+        decomposed = unicodedata.normalize("NFD", "말하려고 했어요.")
+        self.assertEqual(llm.validate_answer(decomposed), decomposed)
+        self.assertTrue(llm.evaluate(exercise("cloze"), decomposed).correct)
         structured.assert_not_called()
         llm.evaluate(exercise(), "전화를 하려고 했어요.")
-        self.assertEqual(structured.call_args.args[2]["answer"], "전화를 하려고 했어요.")
+        self.assertEqual(structured.call_args.args[2], {
+            "kind": "production", "prompt": exercise()["prompt"], "answer": "전화를 하려고 했어요.",
+        })
 
     def test_rejects_empty_oversize_and_null_answers(self):
         for answer in (" ", "가" * 281, "가\x00"):
@@ -160,6 +272,38 @@ class AnalysisTests(unittest.TestCase):
 
 
 class StoreTests(unittest.TestCase):
+    @patch("server.korean_analysis.generate_practice")
+    @patch("server.korean_store.claim_operation", return_value=nullcontext())
+    @patch("server.korean_store._owned")
+    @patch("server.korean_store._first", return_value={"id": PRACTICE, "exercises": [{}, {}]})
+    @patch("server.korean_store.attempts", return_value={0: {"answer": "했어요."}})
+    def test_practice_resumes_unfinished_set_without_generating(self, attempts, _first, owned, _claim, generate):
+        self.assertEqual(store.open_practice(USER, DOCUMENT, document()), (PRACTICE, 1))
+        owned.assert_called_once_with("korean_practice_sessions", USER)
+        owned.return_value.eq.assert_called_once_with("document_id", DOCUMENT)
+        attempts.assert_called_once_with(USER, PRACTICE)
+        generate.assert_not_called()
+
+    @patch("server.korean_store._owned")
+    def test_saved_grammar_labels_keep_ids_and_knowledge(self, owned):
+        original = {"id": CONCEPT, "kind": "construction", "form": "-기 때문",
+                    "sense": "cause", "meaning": "Implies a cause."}
+        knowledge = {"concept_id": CONCEPT, "recognition_state": "known", "production_state": "practiced"}
+
+        def query(table, _user):
+            result = MagicMock()
+            result.in_.return_value.execute.return_value.data = [
+                original if table == "korean_concepts" else knowledge
+            ]
+            return result
+
+        owned.side_effect = query
+        details = store.concept_details(USER, [{"concept_ids": [CONCEPT]}])
+        self.assertEqual(details[CONCEPT]["id"], CONCEPT)
+        self.assertEqual(details[CONCEPT]["form"], "-기 때문이다")
+        self.assertEqual(details[CONCEPT]["recognition"], "known")
+        self.assertEqual(details[CONCEPT]["production"], "practiced")
+
     @patch("server.korean_store._cached_document", return_value={"id": DOCUMENT})
     @patch("server.korean_store._rpc")
     @patch("server.korean_analysis.analyze")
@@ -207,9 +351,6 @@ class RouteTests(unittest.TestCase):
     def setUp(self):
         self.app = create_app({"TESTING": True, "SECRET_KEY": "test-only-key", "SESSION_COOKIE_SECURE": False})
         self.client = self.app.test_client()
-        self.database_role = patch("server.db.get_user_role", return_value="member")
-        self.database_role.start()
-        self.addCleanup(self.database_role.stop)
 
     def login(self):
         patcher = patch("server.auth._load_user_from_session", return_value=SimpleNamespace(
@@ -360,7 +501,8 @@ class RouteTests(unittest.TestCase):
     @patch("server.korean_store.attempts", return_value={})
     @patch("server.korean_store.record_attempt")
     @patch("server.korean_analysis.evaluate", return_value=llm.Feedback(correct=True, feedback="Good."))
-    def test_exercise_requires_owned_session_and_hides_constraints(self, evaluate, record, attempts, practice):
+    @patch("server.korean_store.claim_operation", side_effect=lambda *_: nullcontext())
+    def test_exercise_requires_owned_session_and_hides_constraints(self, _claim, evaluate, record, attempts, practice):
         self.login()
         result = self.client.get(EXERCISE)
         self.assertIn("Use -려고 하다.", result.text)
@@ -377,6 +519,17 @@ class RouteTests(unittest.TestCase):
         self.assertIn("Next exercise", self.client.get(EXERCISE).text)
         self.client.post(EXERCISE, headers=self.headers, data={"answer": "Another answer"})
         evaluate.assert_called_once()
+
+    @patch("server.korean_store.practice", return_value={"exercises": [exercise()]})
+    @patch("server.korean_store.attempts", side_effect=[{}, {0: {"result": {"correct": True}}}])
+    @patch("server.korean_store.claim_operation", return_value=nullcontext())
+    @patch("server.korean_analysis.evaluate")
+    def test_late_duplicate_submission_checks_for_cached_result_under_claim(self, evaluate, _claim, attempts, _practice):
+        self.login()
+        result = self.client.post(EXERCISE, headers=self.headers, data={"answer": "가려고 했어요."})
+        self.assertEqual(result.location, EXERCISE)
+        self.assertEqual(attempts.call_count, 2)
+        evaluate.assert_not_called()
 
 
 if __name__ == "__main__":

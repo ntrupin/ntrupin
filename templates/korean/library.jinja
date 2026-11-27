@@ -14,7 +14,7 @@
 <details class="reader-import" {% if error or not documents %}open{% endif %}>
   <summary>Add a passage</summary>
   {% if error %}<p class="reader-message" role="alert">{{ error }}</p>{% endif %}
-  <form class="reader-form" action="{{ url_for('korean.ingest') }}" method="post" data-busy="Analyzing passage…">
+  <form class="stacked-form" action="{{ url_for('korean.ingest') }}" method="post" data-busy="Analyzing passage…">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
     <label>Title <small>(optional)</small>
       <input type="text" name="title" maxlength="120" value="{{ draft.title if draft else '' }}" dir="auto" />

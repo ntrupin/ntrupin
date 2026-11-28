@@ -1,3 +1,5 @@
+from contextlib import nullcontext
+import json
 import re
 from types import SimpleNamespace
 import unittest
@@ -39,6 +41,16 @@ def example():
             "title": "A memory", "forms": ["기억해"], "nearby": set()}
 
 
+def saved_card(sentence, surface, **source):
+    return {
+        "concept_id": TARGET, "meaning": "to remember",
+        "example": {"sentence": sentence, "surface": surface, "translation": "A translation.",
+                    "explanation": "A usage note.", "provenance": "generated", **source},
+        "exercise": {"kind": "cloze", "prompt": sentence.replace(surface, "____"),
+                     "alternatives": [surface], "register": "polite", "explanation": "A usage note."},
+    }
+
+
 class ImportTests(unittest.TestCase):
     def test_normalizes_homonyms_and_retains_separate_source_level_and_rank(self):
         raw = ("순위\t단어\t품사\t풀이\t등급\r\n\r\n"
@@ -52,6 +64,82 @@ class ImportTests(unittest.TestCase):
 
 
 class VocabularyTests(unittest.TestCase):
+    @patch("server.korean_analysis._structured")
+    @patch("server.korean_vocabulary._load_candidates")
+    @patch("server.korean_vocabulary.current_session", return_value={"phase": "complete"})
+    @patch("server.korean_store.claim_operation", side_effect=lambda *_: nullcontext())
+    @patch("server.korean_store._rpc", return_value=SESSION)
+    @patch("server.db.get")
+    def test_review_reuses_saved_cloze_without_openai(self, database, rpc, _claim, _current, load, structured):
+        old = saved_card("주소를 기억해요.", "기억해요")
+        previous = saved_card("아직 그날을 기억해요.", "기억해요")
+        unrelated = old | {"concept_id": OTHER}
+        query = database.return_value.table.return_value.select.return_value
+        complete = query.eq.return_value.eq.return_value
+        complete.or_.return_value.order.return_value.order.return_value.limit.return_value.execute.return_value.data = [
+            {"items": [previous, unrelated]}, {"items": [old]},
+        ]
+        load.return_value = (
+            [vocab._candidate({"id": TARGET, "form": "기억하다", "meaning": "to remember"})],
+            {TARGET: {"recognition_state": "known", "vocab_next": "production",
+                      "vocab_last_example": "아직 그날을 기억해요!"}},
+            {},
+        )
+        vocab.begin(USER)
+        structured.assert_not_called()
+        query.eq.assert_called_once_with("user_id", USER)
+        query.eq.return_value.eq.assert_called_once_with("phase", "complete")
+        complete.or_.assert_called_once_with("items.cs." + json.dumps(json.dumps([{"concept_id": TARGET}])))
+        name, values = rpc.call_args.args
+        self.assertEqual(name, "vocabulary_start")
+        self.assertEqual(values["p_new_concepts"], [])
+        self.assertEqual(values["p_items"][0]["exercise"], old["exercise"])
+        self.assertEqual(values["p_items"][0]["activity"], "production")
+
+    @patch("server.korean_vocabulary._same_headwords", return_value={})
+    @patch("server.korean_analysis._structured")
+    def test_only_uncached_items_are_batched_and_keep_session_order(self, structured, _matches):
+        word = prepared(existing_concept_index=None, example_index=None,
+                        generated_sentence="그날을 아직도 기억해.")
+        structured.side_effect = lambda *args, **kwargs: kwargs["validate"](vocab.PreparedSession(words=[word]))
+        cached = vocab._candidate({"id": OTHER, "form": "잊다", "meaning": "to forget"})
+        history = {OTHER: [saved_card("그 이름을 잊었어요.", "잊었어요") | {"concept_id": OTHER}]}
+        items, new = vocab._prepare(USER, [vocab._candidate(None, official_word()), cached], {}, {}, history)
+        self.assertEqual([target["headword"] for target in structured.call_args.args[2]["targets"]], ["기억하다"])
+        self.assertEqual([item["headword"] for item in items], ["기억하다", "잊다"])
+        self.assertEqual(items[0]["concept_ref"], 0)
+        self.assertEqual(new[0]["form"], "기억하다")
+        self.assertEqual(items[1]["exercise"]["alternatives"], ["잊었어요"])
+
+    @patch("server.korean_analysis._structured")
+    def test_cached_recall_prefers_owned_passage_and_uses_a_different_cloze(self, structured):
+        item = vocab._candidate({"id": TARGET, "form": "기억하다", "meaning": "to remember"})
+        passage = saved_card("그날을 아직도 기억해.", "기억해", provenance="passage", document_id=DOCUMENT,
+                             title="A memory")
+        deleted = saved_card("그 약속을 기억해.", "기억해", provenance="passage", document_id=OTHER)
+        recent = saved_card("주소를 기억해요.", "기억해요")
+        older = saved_card("열쇠를 기억해요.", "기억해요")
+        history = {TARGET: [deleted, recent, passage, older]}
+        items, _ = vocab._prepare(USER, [item], {}, {TARGET: [example()]}, history)
+        structured.assert_not_called()
+        self.assertEqual(items[0]["example"]["document_id"], DOCUMENT)
+        self.assertEqual(items[0]["production_example"]["sentence"], "열쇠를 기억해요.")
+        self.assertEqual(items[0]["exercise"]["prompt"], "열쇠를 ____.")
+
+    @patch("server.korean_analysis._structured")
+    def test_reuses_guided_prompt_only_for_guided_review(self, structured):
+        item = vocab._candidate({"id": TARGET, "form": "기억하다", "meaning": "to remember"})
+        saved = saved_card("주소를 기억해요.", "기억해요")
+        saved["example"].update(alternatives=["기억해요"], register="polite")
+        saved["exercise"].update(kind="production", prompt="Use 기억하다 to describe a childhood memory.")
+        state = {"recognition_state": "known", "vocab_next": "production", "vocab_production_successes": 2}
+        items, _ = vocab._prepare(USER, [item], {TARGET: state}, {}, {TARGET: [saved]})
+        self.assertEqual(items[0]["exercise"], saved["exercise"])
+        state["vocab_production_successes"] = 1
+        items, _ = vocab._prepare(USER, [item], {TARGET: state}, {}, {TARGET: [saved]})
+        self.assertEqual(items[0]["exercise"]["prompt"], "주소를 ____.")
+        structured.assert_not_called()
+
     def test_reader_matches_one_equivalent_lexical_gloss_but_keeps_distinct_meanings(self):
         old = {"kind": "lexical", "form": "기억하다", "sense": "remember", "meaning": "to remember"}
         new = llm.Concept(kind="lexical", form="기억하다", sense="recollect", meaning="Remember.", aliases=[])

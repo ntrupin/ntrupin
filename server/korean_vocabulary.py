@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from datetime import UTC, datetime
+import json
 import re
 from typing import Literal
 
@@ -11,6 +12,7 @@ from server import db, korean_analysis as llm, korean_store as store
 
 SESSION_SIZE = 5
 PASSAGE_LIMIT = 40
+SESSION_HISTORY_LIMIT = 30
 SENTENCE_BREAK = re.compile(r"(?<=[.!?。！？])\s+|\r?\n+")
 SOURCE_URL = "https://www.korean.go.kr/front_eng/down/down_02V.do?etc_seq=71"
 
@@ -18,6 +20,24 @@ SOURCE_URL = "https://www.korean.go.kr/front_eng/down/down_02V.do?etc_seq=71"
 def current_session(user_id):
     return store._first(store._owned("korean_vocabulary_sessions", user_id)
                         .order("created_at", desc=True).order("id", desc=True))
+
+
+def _session_history(user_id, candidates):
+    concept_ids = sorted({item["concept_id"] for item in candidates if item["concept_id"]})
+    history = {ident: [] for ident in concept_ids}
+    if not history:
+        return history
+    # PostgREST's OR grammar needs each JSON containment value as one quoted string.
+    filters = ",".join("items.cs." + json.dumps(json.dumps([{"concept_id": ident}])) for ident in concept_ids)
+    sessions = (db.get().table("korean_vocabulary_sessions").select("items")
+                .eq("user_id", user_id).eq("phase", "complete").or_(filters)
+                .order("created_at", desc=True).order("id", desc=True).limit(SESSION_HISTORY_LIMIT).execute().data)
+    for session in sessions:
+        for item in session["items"]:
+            ident = item.get("concept_id")
+            if ident in history:
+                history[ident].append(item)
+    return history
 
 
 def _records_by_id(table, user_id, column, ids):
@@ -239,31 +259,111 @@ def _format_example(word, examples, ident, previous):
             or not word.translation.strip()
             or any(llm._normalized_answer(sentence) == llm._normalized_answer(old) for old in previous if old)):
         raise llm.AnalysisOutputError("Invalid vocabulary sentence or answer.")
-    example.update(translation=word.translation, explanation=word.explanation, surface=surface)
+    alternatives = [alt.strip() for alt in word.alternatives if llm.HANGUL.search(alt) and len(alt) <= 80]
+    example.update(translation=word.translation, explanation=word.explanation, surface=surface,
+                   alternatives=list(dict.fromkeys([surface, *alternatives])), register=word.speech_level)
     return example
 
 
-def _prepare(user_id, candidates, knowledge, occurrences):
+def _cloze(example):
+    surface = example["surface"]
+    return {
+        "kind": "cloze", "prompt": example["sentence"].replace(surface, "____", 1),
+        "register": example["register"], "alternatives": example["alternatives"],
+        "explanation": example["explanation"] or f"One suitable answer is {surface}.",
+    }
+
+
+def _session_item(item, ident, meaning, activity, example, exercise, production_example=None):
+    source = item["source"]
+    return {
+        "concept_id": ident, "headword": item["headword"], "meaning": item["meaning"] or meaning,
+        "source_id": source["source_id"] if source else None, "level": source["level"] if source else None,
+        "activity": activity, "example": example, "exercise": exercise,
+        "follow_up": production_example is not None, "production_example": production_example,
+    }
+
+
+def _reuse(item, history, occurrences, previous, activity, guided, follow_up):
+    passage_contexts = {(example["document_id"], example["sentence"]) for example in occurrences}
+    previous = llm._normalized_answer(previous or "")
+    contexts = []
+    last_used = {}
+    for recency, saved in enumerate(history):
+        recall = saved.get("example")
+        production = saved.get("production_example") or recall
+        exercise = saved.get("exercise") or {}
+        for example in (production, recall) if production is not recall else (recall,):
+            if not example or not example.get("translation") or not example.get("surface"):
+                continue
+            sentence, surface = example.get("sentence", ""), example["surface"]
+            context_key = llm._normalized_answer(sentence)
+            if sentence.count(surface) != 1 or "____" in sentence or context_key == previous:
+                continue
+            if (example.get("provenance") == "passage"
+                    and (example.get("document_id"), sentence) not in passage_contexts):
+                continue
+            cloze = None
+            if example is production and exercise.get("kind") == "cloze" and (
+                exercise.get("prompt") == sentence.replace(surface, "____", 1)
+                and surface in exercise.get("alternatives", [])
+            ):
+                cloze = exercise  # Older sessions stored these answers only on the exercise.
+            elif example.get("alternatives") and "register" in example:
+                cloze = _cloze(example)
+            writing = exercise if example is production and exercise.get("kind") == "production" else None
+            contexts.append((example, cloze, writing, saved.get("meaning"), context_key))
+            last_used.setdefault(context_key, recency)
+    contexts.sort(key=lambda context: (context[0].get("provenance") != "passage", -last_used[context[4]]))
+
+    ident = item["concept_id"]
+    for example, cloze, writing, meaning, context_key in contexts:
+        if not (item["meaning"] or meaning):
+            continue
+        if activity == "production":
+            exercise = writing if guided else cloze
+            if exercise:
+                return _session_item(item, ident, meaning, activity, example, exercise)
+        else:
+            if follow_up:
+                for alternate, alternative_cloze, _, _, alternate_key in contexts:
+                    if alternative_cloze and alternate_key != context_key:
+                        return _session_item(item, ident, meaning, activity, example, alternative_cloze, alternate)
+            return _session_item(item, ident, meaning, activity, example, cloze)
+    return None
+
+
+def _prepare(user_id, candidates, knowledge, occurrences, history=None):
     familiar = {ident for ident, state in knowledge.items() if state["recognition_state"] == "known"}
-    same_headwords = _same_headwords(user_id, candidates)
+    history = history or {}
+    prepared = [None] * len(candidates)
     plans = []
     follow_ups = 0
-    for item in candidates:
+    same_headwords = _same_headwords(user_id, candidates)
+    for position, item in enumerate(candidates):
         ident = item["concept_id"]
         state = knowledge.get(ident, {})
-        matches = same_headwords.get(item["headword"], [])
-        available_ids = [ident] if ident else [concept["id"] for concept in matches]
         previous = state.get("vocab_last_example")
-        examples = choose_examples([example | {"concept_id": key}
-                                    for key in available_ids for example in occurrences.get(key, [])], familiar, previous)
         activity = state.get("vocab_next", "recall")
         guided = activity == "production" and state.get("vocab_production_successes", 0) >= 2
         follow_up = activity == "recall" and follow_ups < 2
+        prepared[position] = _reuse(item, history.get(ident, []), occurrences.get(ident, []),
+                                    previous, activity, guided, follow_up)
+        if prepared[position]:
+            follow_ups += prepared[position]["follow_up"]
+            continue
         follow_ups += follow_up
-        plans.append((item, matches, examples, previous, activity, guided, follow_up))
+        matches = same_headwords.get(item["headword"], [])
+        available_ids = [ident] if ident else [concept["id"] for concept in matches]
+        examples = choose_examples([example | {"concept_id": key}
+                                    for key in available_ids for example in occurrences.get(key, [])], familiar, previous)
+        plans.append((position, item, matches, examples, previous, activity, guided, follow_up))
+
+    if not plans:
+        return prepared, []
 
     model_input = []
-    for index, (item, matches, examples, previous, _activity, guided, follow_up) in enumerate(plans):
+    for index, (_, item, matches, examples, previous, _activity, guided, follow_up) in enumerate(plans):
         model_input.append({
             "index": index, "headword": item["headword"], "meaning": item["meaning"],
             "official": {field: item["source"][field] for field in ("homonym", "part_of_speech", "source_hint", "level")}
@@ -280,9 +380,9 @@ def _prepare(user_id, candidates, knowledge, occurrences):
     def validate(batch):
         if len(batch.words) != len(plans) or {word.index for word in batch.words} != set(range(len(plans))):
             raise llm.AnalysisOutputError("Vocabulary exercises are missing or duplicated.")
-        items, new_concepts = [], []
+        items, new_concepts = prepared.copy(), []
         for word in sorted(batch.words, key=lambda value: value.index):
-            item, matches, examples, previous, activity, guided, follow_up = plans[word.index]
+            position, item, matches, examples, previous, activity, guided, follow_up = plans[word.index]
             ident = item["concept_id"]
             if word.existing_concept_index is not None:
                 if ident or not 0 <= word.existing_concept_index < len(matches):
@@ -296,32 +396,14 @@ def _prepare(user_id, candidates, knowledge, occurrences):
                                                          [previous, example["sentence"]])
                 except llm.AnalysisOutputError:
                     pass  # A bad optional example must not discard a usable recall card.
-            production = production_example or example
-            production_word = word.follow_up_example if production_example else word
-            surface = production["surface"]
             if not word.english_meaning.strip():
                 raise llm.AnalysisOutputError("Missing vocabulary meaning.")
             if guided and not (word.guided_prompt and word.guided_constraints):
                 raise llm.AnalysisOutputError("Missing guided production exercise.")
-            answer = list(dict.fromkeys([surface] + [
-                alt.strip() for alt in production_word.alternatives if llm.HANGUL.search(alt) and len(alt) <= 80
-            ]))
-            source = item["source"]
-            entry = {
-                "concept_id": ident, "headword": item["headword"],
-                "meaning": item["meaning"] or word.english_meaning, "example": example,
-                "source_id": source["source_id"] if source else None,
-                "level": source["level"] if source else None,
-                "activity": activity, "follow_up": production_example is not None,
-                "production_example": production_example,
-                "exercise": {
-                    "kind": "production" if guided else "cloze",
-                    "prompt": word.guided_prompt if guided else production["sentence"].replace(surface, "____", 1),
-                    "register": production_word.speech_level,
-                    "constraints": word.guided_constraints or "Fill the blank with the target in the same register.",
-                    "alternatives": answer, "explanation": production["explanation"] or f"One suitable answer is {surface}.",
-                },
-            }
+            exercise = _cloze(production_example or example)
+            if guided:
+                exercise.update(kind="production", prompt=word.guided_prompt, constraints=word.guided_constraints)
+            entry = _session_item(item, ident, word.english_meaning, activity, example, exercise, production_example)
             if not ident:
                 concept = llm.Concept(kind="lexical", form=item["headword"], sense=word.sense,
                                       meaning=word.english_meaning, aliases=[])
@@ -331,7 +413,7 @@ def _prepare(user_id, candidates, knowledge, occurrences):
                     row["key"] = f"nikl:{entry['source_id']}"
                 entry["concept_ref"] = len(new_concepts)
                 new_concepts.append(row)
-            items.append(entry)
+            items[position] = entry
         return items, new_concepts
 
     return llm._structured(PreparedSession, CONTEXT_PROMPT, {"targets": model_input}, "vocabulary contexts",
@@ -349,7 +431,8 @@ def begin(user_id):
         candidates, knowledge, occurrences = _load_candidates(user_id)
         if not candidates:
             raise llm.ReaderError("No vocabulary is ready to review yet.")
-        items, new_concepts = _prepare(user_id, candidates, knowledge, occurrences)
+        items, new_concepts = _prepare(user_id, candidates, knowledge, occurrences,
+                                      _session_history(user_id, candidates))
         session_id = store._rpc("vocabulary_start", {"p_items": items, "p_new_concepts": new_concepts})
         if not session_id:
             raise llm.ReaderError("Those words are already scheduled. Start again to find other words.")

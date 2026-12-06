@@ -1,0 +1,81 @@
+{% extends "korean/base.jinja" %}
+{% block study_head %}
+<script defer src="{{ url_for('static', filename='js/korean.js') }}"></script>
+{% endblock %}
+{% block study_content %}
+<h1>{{ heading }}</h1>
+{% if queue is none %}
+<form class="study-controls review-setup" method="get">
+  <input type="hidden" name="start" value="1" />
+  <label>Items
+    <select name="kind">
+      <option value="">Vocabulary and expressions</option>
+      <option value="vocabulary"{% if kind == 'vocabulary' %} selected{% endif %}>Vocabulary</option>
+      <option value="expression"{% if kind == 'expression' %} selected{% endif %}>Expressions</option>
+    </select>
+  </label>
+  <label>Queue
+    <select name="mode">
+      {% for value, label in modes.items() %}
+      <option value="{{ value }}"{% if mode == value %} selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Direction
+    <select name="direction">
+      {% for value, label in directions.items() %}
+      <option value="{{ value }}"{% if direction == value %} selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit">Start review</button>
+</form>
+{% elif not queue['items'] %}
+<p>No items match this review.</p>
+<p><a href="{{ url_for('korean.review', kind=kind, direction=direction) }}">Review settings</a></p>
+{% else %}
+<div id="review-card" hidden data-cards="{{ queue['items'] | tojson | forceescape }}"
+     data-direction="{{ direction }}" data-csrf="{{ csrf_token() }}" data-rate-url="{{ url_for('korean.rate') }}">
+  <p id="card-progress" class="study-progress"></p>
+  <section aria-labelledby="card-prompt">
+    <h2 id="card-prompt" tabindex="-1"></h2>
+    <p id="card-context" class="study-meta" hidden></p>
+    <p id="card-context-example" lang="ko" hidden></p>
+    <label> <span>Your answer <small>(optional)</small></span>
+      <input id="card-response" type="text" autocomplete="off" maxlength="280" />
+    </label>
+    <div id="card-front">
+      <button type="button" id="card-reveal">Reveal answer</button>
+    </div>
+    <div id="card-back" hidden>
+      <p id="card-answer" tabindex="-1"></p>
+      <p id="card-note" hidden></p>
+      <div id="card-examples"></div>
+      <details id="card-other-meanings" hidden>
+        <summary>Other meanings</summary>
+        <ul></ul>
+      </details>
+      <div id="card-ratings" class="card-actions" aria-label="Rate your answer">
+        {% for rating in ratings %}
+        <button type="button" data-rating="{{ rating }}" aria-keyshortcuts="{{ loop.index }}">{{ rating | capitalize }} <small>{{ loop.index }}</small></button>
+        {% endfor %}
+      </div>
+    </div>
+    <p id="card-message" role="status" tabindex="-1" hidden></p>
+  </section>
+  <div class="card-navigation">
+    <button type="button" id="card-prev" aria-keyshortcuts="ArrowLeft">Previous</button>
+    <button type="button" id="card-next" aria-keyshortcuts="ArrowRight">Next</button>
+  </div>
+  <p class="study-meta">Space or Enter to reveal · 1–4 to rate · ← / → to move</p>
+</div>
+<div id="review-finish" hidden>
+  <p tabindex="-1">Review complete. <span id="review-finished-count"></span> rated.</p>
+  <p>{% if mode != 'filtered' %}<a href="{{ request.full_path }}">Continue reviewing</a> ·
+    {% elif kind %}<a href="{{ url_for('korean.vocabulary' if kind == 'vocabulary' else 'korean.expressions', **filters) }}">Back to list</a> ·{% endif %}
+    <a href="{{ url_for('korean.review', kind=kind, direction=direction) }}">Review settings</a></p>
+</div>
+<noscript><p>Enable JavaScript to reveal and rate flashcards.</p></noscript>
+{% include "korean/sources.jinja" %}
+{% endif %}
+{% endblock %}

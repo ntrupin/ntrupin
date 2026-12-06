@@ -1,18 +1,20 @@
 {% extends "simple.jinja" %}
 {% block head %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/korean.css') }}" />
-<script defer src="{{ url_for('static', filename='js/korean.js') }}"></script>
+{% block study_head %}{% endblock %}
 {% endblock %}
+{% block main_attributes %} class="korean-study"{% endblock %}
 {% block content %}
-<nav class="reader-nav" aria-label="Korean Reader">
-  <div class="reader-nav-links">
-    <a href="{{ url_for('korean.library') }}" {% if request.endpoint == 'korean.library' %}aria-current="page"{% endif %}>Korean Reader</a>
-    <a href="{{ url_for('korean.vocabulary') }}" {% if request.endpoint == 'korean.vocabulary' %}aria-current="page"{% endif %}>Vocabulary</a>
-  </div>
+<header class="study-header">
+  <nav aria-label="Korean learning">
+    {% for endpoint, label in [('korean.vocabulary', 'Vocabulary'), ('korean.expressions', 'Expressions'), ('korean.review', 'Review')] %}
+    <a href="{{ url_for(endpoint) }}"{% if request.endpoint == endpoint %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
   <form action="{{ url_for('auth.logout') }}" method="post">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
     <button class="text-button" type="submit">Log out</button>
   </form>
-</nav>
-{% block reader_content %}{% endblock %}
+</header>
+{% block study_content %}{% endblock %}
 {% endblock %}

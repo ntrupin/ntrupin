@@ -1,0 +1,123 @@
+{% extends "korean/base.jinja" %}
+{% block study_head %}
+<script defer src="{{ url_for('static', filename='js/korean.js') }}"></script>
+{% endblock %}
+{% block study_content %}
+<h1>{{ heading }}</h1>
+<form class="study-controls" method="get">
+  <label class="study-search">Search
+    <input name="q" type="search" value="{{ filters.q }}" maxlength="120" placeholder="Korean or English" />
+  </label>
+  <label>Meaning status
+    <select name="status">
+      <option value="">All statuses</option>
+      {% for value, label in statuses.items() %}
+      <option value="{{ value }}"{% if filters.status == value %} selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  {% set facet, options, label = ('level', levels, 'Level') if kind == 'vocabulary' else ('category', categories, 'Category') %}
+  <label>{{ label }}
+    <select name="{{ facet }}">
+      <option value="">{{ "All levels" if kind == "vocabulary" else "All categories" }}</option>
+      {% for value, name in options.items() %}
+      <option value="{{ value }}"{% if filters[facet] == value %} selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Sort by
+    <select name="sort">
+      {% for value, name in sorts.items() %}
+      <option value="{{ value }}"{% if filters.sort == value %} selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>{{ 'Frequency rank' if kind == 'vocabulary' else 'Bori clips' }}
+    <select name="frequency">
+      <option value="">All items</option>
+      {% for value, name in frequencies.items() %}
+      <option value="{{ value }}"{% if filters.frequency == value %} selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit">Apply</button>
+</form>
+<form id="item-list" action="{{ url_for('korean.review') }}" method="get">
+  <input type="hidden" name="kind" value="{{ kind }}" />
+  <input type="hidden" name="start" value="1" />
+  {% for name, value in filters.items() if value %}
+  <input type="hidden" name="{{ name }}" value="{{ value }}" />
+  {% endfor %}
+  <div class="list-actions">
+    <label class="study-checkbox"><input type="checkbox" id="hide-english" /> Hide English</label>
+    {% if result['items'] %}
+    <label class="study-direction"><span class="sr-only">Review direction</span>
+      <select name="direction">
+        <option value="recognition">Korean → English</option>
+        <option value="production">English → Korean</option>
+      </select>
+    </label>
+    <button type="submit" name="scope" value="filtered">Review matches</button>
+    <button type="submit" name="scope" value="selected" id="review-selected">Review selected</button>
+    {% endif %}
+  </div>
+  <p class="study-progress">
+    {{ '{:,}'.format(result.reviewed) }} of {{ '{:,}'.format(result.total) }} meanings reviewed · {{ '{:,}'.format(result.due) }} due
+    {% if result.matches != result.entries | default(result.total) %} · {{ '{:,}'.format(result.matches) }} {{ 'match' if result.matches == 1 else 'matches' }}{% endif %}
+  </p>
+  {% for item in result['items'] %}
+  {% set senses = item.senses | default([item]) %}
+  {% set grouped = senses | length > 1 %}
+  <div class="study-row">
+    <input type="checkbox" name="item" value="{{ 'entry:' ~ kind ~ ':' ~ item.korean if grouped else item.id }}"
+           aria-label="Select {{ item.korean }} for review" />
+    <details>
+      <summary>
+        {% if filters.sort and kind == 'expression' %}
+        <span class="study-rank" title="Bori clip prevalence">{{ item.source.get('prevalence_count', '—') }}</span>
+        {% elif filters.sort %}
+        <span class="study-rank" title="Survey rank">{{ item.frequency_rank or '—' }}</span>
+        {% else %}
+        <span class="study-rank" title="Learning priority">{{ item.priority_rank }}</span>
+        {% endif %}
+        <span class="study-word" lang="ko">{{ item.korean }}</span>
+        <span class="study-meaning">{{ item.english }}{% if grouped %} <small>+{{ senses | length - 1 }} more</small>{% endif %}</span>
+        <span class="study-status">{{ entry_statuses[item.entry_status | default(item.status)] }}</span>
+      </summary>
+      <div class="study-details">
+        {% for sense in senses %}
+        <div class="study-sense">
+          <p class="{{ 'study-sense-meaning' if grouped else 'study-detail-meaning' }}">{{ sense.english }}</p>
+          <p class="study-meta">
+            {{ categories.get(sense.category, sense.category) }}{% if sense.level %} · {{ levels.get(sense.level, sense.level) }}{% endif %}
+            {% if grouped %} · {{ statuses[sense.status] }}{% endif %}
+            {% if kind == 'vocabulary' %}
+            · {{ 'Survey rank ' ~ '{:,}'.format(sense.frequency_rank) if sense.frequency_rank else 'No survey rank' }}
+            {% elif sense.source.prevalence_display is defined %}
+            · {{ sense.source.prevalence_display }} clips (Bori)
+            {% else %}
+            · No Bori ranking
+            {% endif %}
+          </p>
+          {% if sense.usage_note %}<p>{{ sense.usage_note }}</p>{% endif %}
+          {% for example in sense.examples %}
+          <p><span lang="ko">{{ example.korean }}</span><br /><small>{{ example.english }}</small></p>
+          {% endfor %}
+        </div>
+        {% endfor %}
+      </div>
+    </details>
+  </div>
+  {% else %}
+  <p>No matching items.</p>
+  {% endfor %}
+</form>
+{% if page > 1 or result.matches > page * page_size %}
+<nav class="study-pages" aria-label="List pages">
+  {% if page > 1 %}<a href="{{ url_for(request.endpoint, page=page-1, **filters) }}">Previous</a>{% endif %}
+  {% if result['items'] %}<span>{{ (page - 1) * page_size + 1 }}–{{ [page * page_size, result.matches] | min }} of {{ '{:,}'.format(result.matches) }}</span>{% endif %}
+  {% if result.matches > page * page_size %}<a href="{{ url_for(request.endpoint, page=page+1, **filters) }}">Next</a>{% endif %}
+</nav>
+{% endif %}
+{% include "korean/sources.jinja" %}
+{% endblock %}

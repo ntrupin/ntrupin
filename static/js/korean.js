@@ -1,247 +1,187 @@
-document.querySelectorAll("form[data-busy], form[data-confirm]").forEach((form) => {
-  const button = form.querySelector('button[type="submit"]');
-  const label = button.textContent;
-  form.addEventListener("submit", (event) => {
-    if (button.disabled || (form.dataset.confirm && !window.confirm(form.dataset.confirm))) {
-      event.preventDefault();
-      return;
-    }
-    if (form.dataset.busy) {
-      button.textContent = form.dataset.busy;
-      button.disabled = true;
-      form.setAttribute("aria-busy", "true");
-    }
-  });
-  window.addEventListener("pageshow", () => {
-    button.textContent = label;
-    button.disabled = false;
-    form.removeAttribute("aria-busy");
-  });
-});
-
-const passageInput = document.querySelector("[data-passage-limit]");
-
-if (passageInput) {
-  const limit = Number(passageInput.dataset.passageLimit);
-  let pastedText = passageInput.dataset.original ? JSON.parse(passageInput.dataset.original) : null;
-
-  function originalText() {
-    return pastedText?.replace(/\r\n?/g, "\n") === passageInput.value ? pastedText : passageInput.value;
+const itemList = document.getElementById("item-list");
+if (itemList) {
+  const reviewSelected = document.getElementById("review-selected");
+  if (reviewSelected) {
+    const updateSelection = () => {
+      reviewSelected.disabled = !itemList.querySelector('input[name="item"]:checked');
+    };
+    itemList.addEventListener("change", updateSelection);
+    window.addEventListener("pageshow", updateSelection);
+    updateSelection();
   }
-
-  passageInput.addEventListener("paste", (event) => {
-    if (passageInput.selectionStart === 0 && passageInput.selectionEnd === passageInput.value.length) {
-      pastedText = event.clipboardData?.getData("text/plain");
-    }
-  });
-  passageInput.addEventListener("input", () => {
-    passageInput.setCustomValidity(Array.from(originalText()).length > limit
-      ? `Use a passage of at most ${limit} characters.`
-      : "");
-  });
-  passageInput.form.addEventListener("formdata", (event) => {
-    // Forms normalize line endings. Encode the editor value before submission.
-    event.formData.delete(passageInput.name);
-    event.formData.set("text_json", JSON.stringify(originalText()));
-  });
 }
 
-const readerData = document.getElementById("reader-data");
+const review = document.getElementById("review-card");
+if (review) {
+  const cards = JSON.parse(review.dataset.cards);
+  const recognition = review.dataset.direction === "recognition";
+  const byId = (id) => document.getElementById(id);
+  const progress = byId("card-progress");
+  const prompt = byId("card-prompt");
+  const context = byId("card-context");
+  const contextExample = byId("card-context-example");
+  const response = byId("card-response");
+  const front = byId("card-front");
+  const back = byId("card-back");
+  const answer = byId("card-answer");
+  const note = byId("card-note");
+  const examples = byId("card-examples");
+  const otherMeanings = byId("card-other-meanings");
+  const ratings = byId("card-ratings");
+  const ratingButtons = [...ratings.querySelectorAll("button")];
+  const reveal = byId("card-reveal");
+  const previous = byId("card-prev");
+  const next = byId("card-next");
+  const message = byId("card-message");
+  const finish = byId("review-finish");
+  const finishedCount = byId("review-finished-count");
+  let index = 0;
+  let saving = false;
 
-if (readerData) {
-  const { annotations, concepts, csrf, knowledgeUrl } = JSON.parse(readerData.textContent);
-  const spans = Array.from(document.querySelectorAll("[data-annotations]"), (element) => ({
-    element,
-    ids: element.dataset.annotations.split(",").map(Number),
-  }));
-  const tooltip = document.getElementById("reader-tooltip");
-  const dialog = document.getElementById("reader-inspection");
-  const details = document.getElementById("inspection-details");
-  const status = document.getElementById("inspection-status");
-  const conceptList = document.getElementById("inspection-concepts");
-  const conceptSection = document.getElementById("inspection-concept-section");
-  const related = document.getElementById("inspection-related");
-  const relatedList = document.getElementById("inspection-related-list");
-  const closeButton = dialog.querySelector('button[aria-label="Close explanation"]');
-  let activeSpan;
-  let updating = false;
-
-  function isUnknown(id) {
-    return annotations[id].concept_ids.some((conceptId) => concepts[conceptId]?.recognition === "learning");
+  function render(focus) {
+    const card = cards[index];
+    const rated = cards.filter((item) => item.rated).length;
+    progress.textContent = `${index + 1} of ${cards.length} · ${rated} rated`;
+    prompt.textContent = recognition ? card.korean : card.english;
+    prompt.lang = recognition ? "ko" : "en";
+    context.textContent = card.kind === "vocabulary" ? card.category : "";
+    context.hidden = !context.textContent;
+    const needsContext = card.sense_count > 1 || (card.sense_count == null && card.source.homonym);
+    contextExample.textContent = recognition && needsContext ? card.examples[0].korean : "";
+    contextExample.hidden = !contextExample.textContent || !!card.revealed;
+    response.value = card.response || "";
+    response.lang = recognition ? "en" : "ko";
+    front.hidden = !!card.revealed;
+    back.hidden = !card.revealed;
+    answer.textContent = recognition ? card.english : card.korean;
+    answer.lang = recognition ? "en" : "ko";
+    note.textContent = card.usage_note || "";
+    note.hidden = !note.textContent;
+    examples.replaceChildren(...card.examples.map((example) => {
+      const line = document.createElement("p");
+      const koreanExample = document.createElement("span");
+      koreanExample.lang = "ko";
+      koreanExample.textContent = example.korean;
+      const englishExample = document.createElement("small");
+      englishExample.textContent = example.english;
+      line.append(koreanExample, document.createElement("br"), englishExample);
+      return line;
+    }));
+    const meanings = card.other_meanings || [];
+    otherMeanings.open = false;
+    otherMeanings.hidden = meanings.length === 0;
+    otherMeanings.querySelector("ul").replaceChildren(...meanings.map((meaning) => {
+      const row = document.createElement("li");
+      row.textContent = meaning;
+      return row;
+    }));
+    ratings.hidden = !!(card.rated || card.stale);
+    previous.disabled = index === 0;
+    next.disabled = index === cards.length - 1;
+    message.textContent = card.message || "";
+    message.hidden = !card.message;
+    if (focus) focus.focus();
   }
 
-  function ranked(ids) {
-    return [...ids].sort((a, b) => {
-      const aLength = annotations[a].end - annotations[a].start;
-      const bLength = annotations[b].end - annotations[b].start;
-      return Number(isUnknown(b)) - Number(isUnknown(a)) || aLength - bLength || a - b;
-    });
-  }
-
-  function hideTooltip() {
-    tooltip.hidden = true;
-    tooltip.owner?.removeAttribute("aria-describedby");
-    tooltip.owner = null;
-  }
-
-  function showTooltip(span, event) {
-    if (dialog.open || getSelection()?.type === "Range") return;
-    hideTooltip();
-    tooltip.textContent = annotations[ranked(span.ids)[0]].gloss;
-    tooltip.hidden = false;
-    tooltip.owner = span.element;
-    span.element.setAttribute("aria-describedby", tooltip.id);
-    const rect = span.element.getBoundingClientRect();
-    const x = event.clientX ?? rect.left;
-    const y = event.clientY ?? rect.bottom;
-    const left = Math.max(8, Math.min(x, window.innerWidth - tooltip.offsetWidth - 8));
-    const top = y + tooltip.offsetHeight + 18 < window.innerHeight
-      ? y + 18
-      : Math.max(8, y - tooltip.offsetHeight - 15);
-    tooltip.style.left = `${left}px`;
-    tooltip.style.top = `${top}px`;
-  }
-
-  function stateLabel(concept) {
-    return concept.recognition === "known" ? "Mark learning" : "Mark known";
-  }
-
-  async function updateKnowledge(concept, button) {
-    if (updating) return;
-    updating = true;
-    status.textContent = "";
-    status.classList.remove("reader-message");
-    button.setAttribute("aria-disabled", "true");
-    const recognition = concept.recognition === "known" ? "learning" : "known";
-    try {
-      const url = knowledgeUrl.replace("00000000-0000-0000-0000-000000000000", concept.id);
-      const response = await fetch(url, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
-        body: JSON.stringify({ recognition }),
-      });
-      if (response.redirected) {
-        location.assign(location.href);
-        return;
-      }
-      if (!response.ok) throw new Error("Request failed");
-      concept.recognition = (await response.json()).recognition;
-      const visibleButton = conceptList.querySelector(`[data-concept-id="${concept.id}"]`);
-      if (visibleButton) {
-        visibleButton.textContent = stateLabel(concept);
-        visibleButton.setAttribute("aria-label", `${visibleButton.textContent}: ${concept.form}`);
-      }
-      spans.forEach((span) => span.element.classList.toggle("is-unknown", span.ids.some(isUnknown)));
-      status.textContent = recognition === "known" ? "Marked known." : "Marked learning.";
-    } catch {
-      status.textContent = "Could not save that change. Please try again.";
-      status.classList.add("reader-message");
-    } finally {
-      updating = false;
-      button.removeAttribute("aria-disabled");
+  function showAnswer() {
+    const card = cards[index];
+    if (!saving && !card.revealed) {
+      card.revealed = true;
+      render(answer);
     }
   }
 
-  function showAnnotation(id, expanded) {
-    const annotation = annotations[id];
-    const overlapping = ranked(annotations.flatMap((other, index) => (
-      index !== id && other.start < annotation.end && other.end > annotation.start ? [index] : []
-    )));
-    const contained = overlapping.filter((index) => (
-      annotations[index].start >= annotation.start && annotations[index].end <= annotation.end
-    ));
-    const conceptIds = new Set([id, ...contained].flatMap((index) => annotations[index].concept_ids));
-    document.getElementById("inspection-surface").textContent = annotation.surface;
-    document.getElementById("inspection-gloss").textContent = annotation.gloss;
-    document.getElementById("inspection-breakdown").textContent = annotation.breakdown;
-    document.getElementById("inspection-explanation").textContent = annotation.explanation;
-    status.textContent = "";
-    details.hidden = !(annotation.breakdown || annotation.explanation);
-    details.open = expanded;
-    conceptList.replaceChildren();
+  function move(offset) {
+    const target = index + offset;
+    if (!saving && target >= 0 && target < cards.length) {
+      index = target;
+      render(prompt);
+    }
+  }
 
-    conceptIds.forEach((conceptId) => {
-      const concept = concepts[conceptId];
-      if (!concept) return;
-      const item = document.createElement("li");
-      const label = document.createElement("span");
-      const form = document.createElement("strong");
-      const meaning = document.createElement("span");
-      const button = document.createElement("button");
-      form.lang = "ko";
-      form.textContent = concept.form;
-      meaning.textContent = concept.meaning;
-      label.append(form, meaning);
-      button.type = "button";
-      button.className = "text-button inspection-action";
-      button.dataset.conceptId = conceptId;
-      button.textContent = stateLabel(concept);
-      button.setAttribute("aria-label", `${button.textContent}: ${concept.form}`);
-      button.addEventListener("click", () => updateKnowledge(concept, button));
-      item.append(label, button);
-      conceptList.append(item);
-    });
-    conceptSection.hidden = !conceptList.childElementCount;
-
-    relatedList.replaceChildren();
-    overlapping.forEach((other) => {
-      const item = document.createElement("li");
-      const button = document.createElement("button");
-      const surface = document.createElement("span");
-      const label = document.createElement("span");
-      surface.lang = "ko";
-      surface.textContent = annotations[other].surface;
-      button.type = "button";
-      button.className = "text-button";
-      label.append(surface, ` · ${annotations[other].gloss}`);
-      button.append(label);
-      button.addEventListener("click", () => {
-        if (updating) return;
-        showAnnotation(other, details.open);
-        document.getElementById("inspection-surface").focus();
+  async function rate(rating) {
+    const card = cards[index];
+    if (saving || !card.revealed || card.rated || card.stale) return;
+    saving = true;
+    for (const button of [...ratingButtons, previous, next]) button.disabled = true;
+    let advance = false;
+    try {
+      const result = await fetch(review.dataset.rateUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": review.dataset.csrf },
+        body: JSON.stringify({
+          item: card.id,
+          direction: review.dataset.direction,
+          rating,
+          expected: card.last_reviewed_at,
+        }),
       });
-      item.append(button);
-      relatedList.append(item);
-    });
-    related.hidden = !relatedList.childElementCount;
-  }
-
-  function openInspection(span, expanded) {
-    hideTooltip();
-    activeSpan = span;
-    related.open = false;
-    showAnnotation(ranked(span.ids)[0], expanded);
-    dialog.showModal();
-    closeButton.focus();
-  }
-
-  spans.forEach((span) => {
-    span.element.addEventListener("pointerenter", (event) => {
-      if (event.pointerType !== "touch") showTooltip(span, event);
-    });
-    span.element.addEventListener("pointerleave", () => {
-      if (!span.element.matches(":focus-visible")) hideTooltip();
-    });
-    span.element.addEventListener("focus", (event) => {
-      if (span.element.matches(":focus-visible")) showTooltip(span, event);
-    });
-    span.element.addEventListener("blur", hideTooltip);
-    span.element.addEventListener("click", (event) => {
-      if (getSelection()?.type === "Range") return;
-      openInspection(span, event.pointerType !== "touch" && !matchMedia("(pointer: coarse)").matches);
-    });
-    span.element.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") hideTooltip();
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        openInspection(span, true);
+      if (result.status === 409) {
+        card.stale = true;
+        card.message = (await result.json()).error;
+      } else if (result.ok && !result.redirected && (await result.json()).saved) {
+        card.rated = true;
+        card.message = `Rated ${rating}.`;
+        advance = true;
+      } else {
+        card.message = "Could not save your rating. Try again.";
       }
-    });
+    } catch {
+      card.message = "Could not save your rating. Try again.";
+    } finally {
+      saving = false;
+      for (const button of ratingButtons) button.disabled = false;
+    }
+    if (advance) {
+      const remaining = (item) => !item.rated && !item.stale;
+      const after = cards.findIndex((item, position) => position > index && remaining(item));
+      const pending = after >= 0 ? after : cards.findIndex(remaining);
+      if (pending >= 0) {
+        index = pending;
+      } else if (cards.every((item) => item.rated)) {
+        review.hidden = true;
+        finishedCount.textContent = cards.length;
+        finish.hidden = false;
+        finish.querySelector("p").focus();
+        return;
+      }
+    }
+    render();
+    if (advance) prompt.focus();
+    else if (!message.hidden) message.focus();
+  }
+
+  response.addEventListener("input", () => { cards[index].response = response.value; });
+  reveal.addEventListener("click", showAnswer);
+  previous.addEventListener("click", () => move(-1));
+  next.addEventListener("click", () => move(1));
+  for (const button of ratingButtons) {
+    button.addEventListener("click", () => rate(button.dataset.rating));
+  }
+
+  document.addEventListener("keydown", (event) => {
+    if (review.hidden || saving || event.defaultPrevented || event.isComposing
+        || event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.target === response) {
+      if (event.key === "Enter" && !cards[index].revealed) {
+        event.preventDefault();
+        showAnswer();
+      }
+      return;
+    }
+    if (event.target.matches("input, textarea, select, [contenteditable]")) return;
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      move(event.key === "ArrowLeft" ? -1 : 1);
+    } else if ((event.key === " " || event.key === "Enter")
+               && !event.target.closest("button, a") && !cards[index].revealed) {
+      event.preventDefault();
+      showAnswer();
+    } else if (/^[1-4]$/.test(event.key) && cards[index].revealed) {
+      event.preventDefault();
+      rate(ratingButtons[Number(event.key) - 1].dataset.rating);
+    }
   });
-  dialog.addEventListener("close", () => {
-    activeSpan?.element.focus();
-    hideTooltip();
-  });
-  window.addEventListener("scroll", hideTooltip, { passive: true });
-  window.addEventListener("resize", hideTooltip);
+  review.hidden = false;
+  render();
 }

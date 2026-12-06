@@ -1,0 +1,17 @@
+<footer class="study-sources">
+  {% if kind != 'expression' %}
+  <p>Vocabulary adapted from the National Institute of Korean Language’s
+    <a href="https://www.korean.go.kr/front/etcData/etcDataView.do?etc_seq=70&amp;mn_id=62">Learner Vocabulary List (2003)</a> (KOGL Type 1)
+    and <a href="https://krdict.korean.go.kr/eng/mainAction">Korean–English Learners’ Dictionary</a>
+    (<a href="https://creativecommons.org/licenses/by-sa/2.0/kr/">CC BY-SA 2.0 KR</a>).</p>
+  {% endif %}
+  {% if kind != 'vocabulary' %}
+  <p>Grammar adapted from the National Institute of Korean Language’s
+    <a href="https://www.korean.go.kr/front/reportData/reportDataView.do?mn_id=207&amp;report_seq=932">International Standard Curriculum (2017, Kim Jung-seop et al.)</a> (KOGL Type 1).</p>
+  {% if request.endpoint == 'korean.expressions' %}
+  <p>Clip prevalence comes from Bori’s
+    <a href="https://bori-language.app/korean/grammar">grammar</a> and
+    <a href="https://bori-language.app/korean/phrases">phrase</a> rankings.</p>
+  {% endif %}
+  {% endif %}
+</footer>

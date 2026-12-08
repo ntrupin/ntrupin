@@ -7,24 +7,19 @@
             "use": "@vercel/python"
         },
         {
-            "src": "/static/**",
+            "src": "/static/css/**",
+            "use": "@vercel/static"
+        },
+        {
+            "src": "/static/js/**",
             "use": "@vercel/static"
         }
     ],
     "routes": [
         {
-            "src": "/static/versioned/(.*)",
+            "src": "/static/(css|js)/(.*)",
             "headers": {
-                "Cache-Control": "public, max-age=31536000, immutable"
-            },
-            "continue": true
-        },
-        {
-            "src": "/static/(?!versioned/)(.*)",
-            "headers": {
-                "Cache-Control": "public, max-age=0, must-revalidate",
-                "CDN-Cache-Control": "public, max-age=31536000, immutable",
-                "Vercel-CDN-Cache-Control": "public, max-age=31536000, immutable"
+                "Cache-Control": "public, max-age=0, must-revalidate"
             },
             "continue": true
         },

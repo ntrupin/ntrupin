@@ -1,0 +1,32 @@
+  <p id="card-progress" class="study-progress"></p>
+  <section aria-labelledby="card-prompt">
+    <h2 id="card-prompt" tabindex="-1"></h2>
+    <p id="card-context" class="study-meta" hidden></p>
+    <p id="card-context-example" lang="ko" hidden></p>
+    <label> <span>Your answer <small>(optional)</small></span>
+      <input id="card-response" type="text" autocomplete="off" maxlength="280" />
+    </label>
+    <div id="card-front">
+      <button type="button" id="card-reveal">Reveal answer</button>
+    </div>
+    <div id="card-back" hidden>
+      <p id="card-answer" tabindex="-1"></p>
+      <p id="card-note" hidden></p>
+      <div id="card-examples"></div>
+      <details id="card-other-meanings" hidden>
+        <summary>Other meanings</summary>
+        <ul></ul>
+      </details>
+      <div id="card-ratings" class="card-actions" aria-label="Rate your answer">
+        {% for rating in ratings %}
+        <button type="button" data-rating="{{ rating }}" aria-keyshortcuts="{{ loop.index }}">{{ rating | capitalize }} <small>{{ loop.index }}</small></button>
+        {% endfor %}
+      </div>
+    </div>
+    <p id="card-message" role="status" tabindex="-1" hidden></p>
+  </section>
+  <div class="card-navigation">
+    <button type="button" id="card-prev" aria-keyshortcuts="ArrowLeft">Previous</button>
+    <button type="button" id="card-next" aria-keyshortcuts="ArrowRight">Next</button>
+  </div>
+  <p class="study-meta">Space or Enter to reveal · 1–4 to rate{% if request.endpoint == 'korean.review' %} · ← / → to move{% endif %}</p>

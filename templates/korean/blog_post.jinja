@@ -1,0 +1,60 @@
+{% extends "korean/base.jinja" %}
+{% block study_head %}
+<script defer src="{{ url_for('static', filename='js/korean_blog.js') }}"></script>
+{% endblock %}
+{% block study_content %}
+<h1 class="sr-only">{{ heading }}</h1>
+<div class="blog-layout">
+  <section class="blog-editor" aria-label="Writing area" data-blog-editor
+           data-save-url="{{ url_for('korean.save_post', post_id=post_id) }}"
+           data-updated-at="{{ post.updated_at }}" data-csrf="{{ csrf_token() }}">
+    <div class="blog-toolbar">
+      <time datetime="{{ date }}">{{ date }}</time>
+      <div class="blog-save">
+        <span role="status" data-save-status></span>
+        <button class="text-button" type="button" data-retry hidden>Retry</button>
+      </div>
+      <form method="post" action="{{ url_for('korean.delete_post', post_id=post_id) }}" data-delete-post>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <button class="text-button" type="submit" disabled>Delete post</button>
+      </form>
+    </div>
+    <noscript><p class="study-meta">Enable JavaScript to edit and save posts.</p></noscript>
+    <input type="text" aria-label="Title (optional)" placeholder="Title (optional)"
+           value="{{ post.title }}" data-post-title readonly />
+    <textarea aria-label="Post content" placeholder="Start writing…" lang="ko" rows="16"
+              data-post-content readonly>
+{{ post.content }}</textarea>
+  </section>
+
+  <aside class="blog-reference" aria-label="Vocabulary and expression reference" data-blog-reference>
+    <div class="blog-reference-tabs" role="tablist" aria-label="Reference">
+      <button type="button" id="blog-vocab-tab" role="tab" aria-selected="true" aria-controls="blog-vocab"
+              data-search-url="{{ url_for('korean.vocabulary', view='reference') }}">Vocab</button>
+      <button type="button" id="blog-expressions-tab" role="tab" aria-selected="false" aria-controls="blog-expressions"
+              data-search-url="{{ url_for('korean.expressions', view='reference') }}" tabindex="-1">Expressions</button>
+    </div>
+    <form class="blog-search" role="search" data-reference-search>
+      <label for="blog-query" class="sr-only">Search references</label>
+      <input id="blog-query" name="q" type="search" maxlength="120" placeholder="Korean or English" />
+      <details class="blog-filters">
+        <summary>Filters</summary>
+        {% for options in reference_options %}
+        {% with kind=options.kind, categories=options.categories, levels=options.levels,
+                statuses=options.statuses, sorts=options.sorts, frequencies=options.frequencies %}
+        <fieldset data-reference-filters{% if not loop.first %} hidden disabled{% endif %}>
+          <legend class="sr-only">{{ "Vocabulary" if kind == "vocabulary" else "Expression" }} filters</legend>
+          {% include "korean/study_filters.jinja" %}
+        </fieldset>
+        {% endwith %}
+        {% endfor %}
+      </details>
+    </form>
+    <p class="study-meta blog-search-status" role="status" data-search-status></p>
+    <div class="blog-results">
+      <div id="blog-vocab" role="tabpanel" aria-labelledby="blog-vocab-tab"></div>
+      <div id="blog-expressions" role="tabpanel" aria-labelledby="blog-expressions-tab" hidden></div>
+    </div>
+  </aside>
+</div>
+{% endblock %}

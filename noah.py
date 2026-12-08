@@ -1,15 +1,15 @@
 from datetime import timedelta
 import hmac
-import json
 import logging
 import os
-from pathlib import Path
+from posixpath import normpath
 import secrets
 
 from flask import Flask, Response, abort, current_app, render_template, request, session
 from jinja2 import select_autoescape
 
-from server import auth, db, korean, writing
+from server import auth, db, writing
+from server.korean.routes import bp as korean_bp
 from server.meta import Metadata
 
 
@@ -46,25 +46,25 @@ def create_app(config=None) -> Flask:
         ("html", "htm", "xml", "xhtml", "svg", "jinja"), default_for_string=True
     )
     app.jinja_env.globals["csrf_token"] = get_csrf_token
-    manifest_path = Path(app.static_folder) / "manifest.json"
-    manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
-
-    @app.url_defaults
-    def version_static_assets(endpoint, values):
-        if endpoint == "static" and not app.debug:
-            filename = values.get("filename")
-            values["filename"] = manifest.get(filename, filename)
 
     app.add_url_rule("/", view_func=index)
+    app.before_request(protect_static_data)
     app.before_request(protect_forms)
     app.register_blueprint(auth.bp)
-    app.register_blueprint(korean.bp)
+    app.register_blueprint(korean_bp)
     app.register_blueprint(writing.bp)
     auth.setup(app)
     app.teardown_appcontext(db.close_clients)
     app.after_request(add_security_headers)
     app.after_request(cache_pages)
     return app
+
+
+def protect_static_data():
+    if request.endpoint == "static":
+        directory = normpath(request.view_args["filename"]).split("/", 1)[0]
+        if directory.casefold() == "korean":
+            abort(404)
 
 
 def get_csrf_token():
@@ -83,7 +83,8 @@ def protect_forms():
         abort(503)
     if request.method in {"GET", "HEAD", "OPTIONS"}:
         return
-    request.max_content_length = (512 if request.blueprint == "writing" else 24) * 1024
+    large_form = request.blueprint == "writing" or request.endpoint == "korean.save_post"
+    request.max_content_length = (512 if large_form else 24) * 1024
     expected = session.get("csrf_token")
     provided = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token")
     if not expected or not provided or not hmac.compare_digest(expected.encode(), provided.encode()):
@@ -115,8 +116,6 @@ def add_security_headers(response: Response) -> Response:
 
 def cache_pages(response: Response) -> Response:
     if request.endpoint == "static":
-        if response.status_code == 200 and request.view_args["filename"].startswith("versioned/"):
-            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return response
 
     cacheable = (

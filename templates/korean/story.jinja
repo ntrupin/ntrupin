@@ -1,0 +1,155 @@
+{% extends "korean/base.jinja" %}
+{% macro item_details(ids) %}
+  {% for id in ids if id in items %}
+    {% set item = items[id] %}
+    <details class="story-item">
+      <summary><span lang="ko">{{ item.korean }}</span> <span>{{ item.english }}</span></summary>
+      <p class="study-meta" data-item-state="{{ id }}">{{ item.state }} · {{ 'Vocabulary' if item.kind == 'vocabulary' else 'Expression' }}</p>
+      {% if item.usage_note %}<p>{{ item.usage_note }}</p>{% endif %}
+      {% for example in item.examples %}
+        <p><span lang="ko">{{ example.korean }}</span><br /><small>{{ example.english }}</small></p>
+      {% endfor %}
+      <p class="story-item-actions">
+        <a href="{{ url_for('korean.vocabulary' if item.kind == 'vocabulary' else 'korean.expressions', item=id, story=story.id, _anchor='sense-' ~ id) }}">Inventory entry</a>
+        <a href="{{ url_for('korean.review', start=1, scope='selected', item=id, story=story.id) }}"
+           data-review-item="{{ id }}">{{ 'Start learning' if item.state == 'New' else 'Review' }}</a>
+      </p>
+    </details>
+  {% endfor %}
+{% endmacro %}
+{% macro disclosure(line) %}
+  <div class="story-disclosures">
+    <details class="story-translation">
+      <summary>English</summary>
+      <p lang="en">{{ line.english }}</p>
+    </details>
+    {% if line.item_ids | select('in', items) | list %}
+    <details class="story-language">
+      <summary>Language</summary>
+      {{ item_details(line.item_ids) }}
+    </details>
+    {% endif %}
+  </div>
+{% endmacro %}
+{% macro story_fields() %}
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <input type="hidden" name="revision" value="{{ story.revision }}" />
+{% endmacro %}
+{% block study_head %}
+<script defer src="{{ url_for('static', filename='js/korean.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/korean_stories.js') }}"></script>
+{% endblock %}
+{% block study_content %}
+{% set completed = story.status == 'completed' %}
+<p class="study-clear-reference"><a href="{{ url_for('korean.stories') }}">Saved stories</a></p>
+<h1 lang="ko">{{ heading }}</h1>
+<p class="story-byline study-meta">{{ difficulty }}{% if completed %} · Complete{% endif %} · Saved</p>
+{% if error %}<p class="story-error" role="alert">{{ error }}</p>{% endif %}
+{% if completed %}
+<article class="story-completed" aria-label="Completed story">
+  <div class="story-prose" lang="ko">
+    {% for batch in content.segments | batch(4) %}<p>{{ batch | map(attribute='korean') | join(' ') }}</p>{% endfor %}
+  </div>
+  <details class="story-completed-disclosure">
+    <summary>English translation</summary>
+    {% for batch in content.segments | batch(4) %}<p>{{ batch | map(attribute='english') | join(' ') }}</p>{% endfor %}
+  </details>
+  {% if items %}
+  <details class="story-completed-disclosure">
+    <summary>Vocabulary and expressions</summary>
+    {{ item_details(items) }}
+  </details>
+  {% endif %}
+  <div class="story-actions">
+    {% for group in unfamiliar %}
+    <a href="{{ url_for('korean.review', start=1, scope='selected', item=group, story=story.id) }}">Review unfamiliar items{% if unfamiliar | length > 1 %} ({{ loop.index }}){% endif %}</a>
+    {% endfor %}
+    <a href="{{ url_for('korean.stories') }}">Start another story</a>
+  </div>
+</article>
+{% else %}
+<div class="story-layout">
+  <section class="story-narrative" aria-labelledby="story-heading">
+    <h2 id="story-heading">The story so far</h2>
+    {% for line in content.segments %}
+    <div class="story-line">
+      <p class="story-korean" lang="ko">{{ line.korean }}</p>
+      {{ disclosure(line) }}
+    </div>
+    {% endfor %}
+  </section>
+  <section class="story-next" aria-labelledby="next">
+    <h2 id="next" tabindex="-1">{{ 'Use your sentence' if content.pending else 'What happens next?' }}</h2>
+    {% if content.pending %}
+      <div class="story-draft">
+        <p class="study-meta">Your sentence</p>
+        <p class="story-korean" lang="ko">{{ content.pending.original.korean }}</p>
+        {{ disclosure(content.pending.original) }}
+        {% if content.pending.corrected %}
+        <p class="study-meta">Suggested wording</p>
+        <p class="story-korean" lang="ko">{{ content.pending.corrected.korean }}</p>
+        {{ disclosure(content.pending.corrected) }}
+        <p class="story-note">{{ content.pending.note }}</p>
+        {% else %}
+        <p class="story-note">This wording works.</p>
+        {% endif %}
+        <form class="story-actions" method="post" data-story-form>
+          {{ story_fields() }}
+          <button name="action" value="original">{{ 'Keep my wording' if content.pending.corrected else 'Use my sentence' }}</button>
+          {% if content.pending.corrected %}<button name="action" value="corrected">Use suggestion</button>{% endif %}
+          <button class="text-button" name="action" value="discard">Back to choices</button>
+        </form>
+      </div>
+    {% else %}
+      <form method="post" data-story-form>
+        {{ story_fields() }}
+        <ol class="story-options" role="list">
+          {% for option in content.options %}
+          <li>
+            <button class="story-option story-korean" name="action" value="choose-{{ loop.index0 }}" lang="ko">{{ option.korean }}</button>
+            {% if option.ending %}<small class="story-ending">Ending</small>{% endif %}
+            {{ disclosure(option) }}
+          </li>
+          {% endfor %}
+        </ol>
+      </form>
+      <details class="story-write"{% if draft %} open{% endif %}>
+        <summary>Write your own sentence</summary>
+        <form method="post" data-story-form>
+          {{ story_fields() }}
+          <label class="sr-only" for="story-draft">Your next sentence in Korean</label>
+          <textarea id="story-draft" name="draft" lang="ko" rows="2" maxlength="200" required>{{ draft }}</textarea>
+          <button name="action" value="check">Check sentence</button>
+        </form>
+      </details>
+    {% endif %}
+    <p class="study-meta" role="status" data-story-status></p>
+    <form method="post" class="story-actions" data-story-form>
+      {{ story_fields() }}
+      <button name="action" value="finish">Finish story</button>
+      <a href="{{ url_for('korean.stories') }}">Save and exit</a>
+    </form>
+  </section>
+</div>
+{% endif %}
+<dialog class="story-review" aria-labelledby="story-review-heading" data-review-url="{{ url_for('korean.review_item') }}">
+  <header class="story-actions">
+    <h2 id="story-review-heading">Review from the story</h2>
+    <form method="dialog"><button type="submit">Close</button></form>
+  </header>
+  <label class="story-review-direction">Direction
+    <select>
+      <option value="recognition">Korean → English</option>
+      <option value="production">English → Korean</option>
+    </select>
+  </label>
+  <p class="study-meta" role="status"></p>
+  <div data-review-content></div>
+  <template>
+    <div hidden data-review-card data-csrf="{{ csrf_token() }}" data-rate-url="{{ url_for('korean.rate') }}">
+      {% include "korean/review_card.jinja" %}
+    </div>
+    <div hidden data-review-finish><p tabindex="-1">Rating saved.</p></div>
+  </template>
+</dialog>
+{% endblock %}

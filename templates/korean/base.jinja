@@ -3,12 +3,12 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/korean.css') }}" />
 {% block study_head %}{% endblock %}
 {% endblock %}
-{% block main_attributes %} class="korean-study"{% endblock %}
+{% block main_attributes %} class="korean-study{% if request.endpoint == 'korean.story' %} story-page{% elif request.endpoint == 'korean.post' %} blog-editor-page{% endif %}"{% endblock %}
 {% block content %}
 <header class="study-header">
   <nav aria-label="Korean learning">
-    {% for endpoint, label in [('korean.vocabulary', 'Vocabulary'), ('korean.expressions', 'Expressions'), ('korean.review', 'Review')] %}
-    <a href="{{ url_for(endpoint) }}"{% if request.endpoint == endpoint %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% for endpoint, label, child in [('korean.vocabulary', 'Vocabulary', none), ('korean.expressions', 'Expressions', none), ('korean.review', 'Review', none), ('korean.stories', 'Stories', 'korean.story'), ('korean.blog', 'Blog', 'korean.post')] %}
+    <a href="{{ url_for(endpoint) }}"{% if request.endpoint == endpoint %} aria-current="page"{% elif request.endpoint == child %} aria-current="location"{% endif %}>{{ label }}</a>
     {% endfor %}
   </nav>
   <form action="{{ url_for('auth.logout') }}" method="post">

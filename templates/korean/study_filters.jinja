@@ -1,0 +1,32 @@
+  <label>Meaning status
+    <select name="status">
+      <option value="">All statuses</option>
+      {% for value, label in statuses.items() %}
+      <option value="{{ value }}"{% if filters.status == value %} selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  {% set facet, options, label = ('level', levels, 'Level') if kind == 'vocabulary' else ('category', categories, 'Category') %}
+  <label>{{ label }}
+    <select name="{{ facet }}">
+      <option value="">{{ "All levels" if kind == "vocabulary" else "All categories" }}</option>
+      {% for value, name in options.items() %}
+      <option value="{{ value }}"{% if filters[facet] == value %} selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Sort by
+    <select name="sort">
+      {% for value, name in sorts.items() %}
+      <option value="{{ value }}"{% if filters.sort == value %} selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>{{ 'Frequency rank' if kind == 'vocabulary' else 'Bori clips' }}
+    <select name="frequency">
+      <option value="">All items</option>
+      {% for value, name in frequencies.items() %}
+      <option value="{{ value }}"{% if filters.frequency == value %} selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+  </label>

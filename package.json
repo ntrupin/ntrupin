@@ -1,6 +1,0 @@
-{
-  "scripts": {
-    "build": "npm run build:assets",
-    "build:assets": "node scripts/build-assets.mjs"
-  }
-}

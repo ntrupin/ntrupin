@@ -11,11 +11,9 @@ if (itemList) {
   }
 }
 
-const review = document.getElementById("review-card");
-if (review) {
-  const cards = JSON.parse(review.dataset.cards);
+function mountReview(review, finish, cards, { keyboardTarget = document, signal, onRated } = {}) {
   const recognition = review.dataset.direction === "recognition";
-  const byId = (id) => document.getElementById(id);
+  const byId = (id) => review.querySelector("#" + id);
   const progress = byId("card-progress");
   const prompt = byId("card-prompt");
   const context = byId("card-context");
@@ -33,8 +31,7 @@ if (review) {
   const previous = byId("card-prev");
   const next = byId("card-next");
   const message = byId("card-message");
-  const finish = byId("review-finish");
-  const finishedCount = byId("review-finished-count");
+  const finishedCount = finish.querySelector("#review-finished-count");
   let index = 0;
   let saving = false;
 
@@ -123,6 +120,7 @@ if (review) {
         card.rated = true;
         card.message = `Rated ${rating}.`;
         advance = true;
+        onRated?.();
       } else {
         card.message = "Could not save your rating. Try again.";
       }
@@ -140,7 +138,7 @@ if (review) {
         index = pending;
       } else if (cards.every((item) => item.rated)) {
         review.hidden = true;
-        finishedCount.textContent = cards.length;
+        if (finishedCount) finishedCount.textContent = cards.length;
         finish.hidden = false;
         finish.querySelector("p").focus();
         return;
@@ -159,7 +157,7 @@ if (review) {
     button.addEventListener("click", () => rate(button.dataset.rating));
   }
 
-  document.addEventListener("keydown", (event) => {
+  keyboardTarget.addEventListener("keydown", (event) => {
     if (review.hidden || saving || event.defaultPrevented || event.isComposing
         || event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.target === response) {
@@ -181,7 +179,13 @@ if (review) {
       event.preventDefault();
       rate(ratingButtons[Number(event.key) - 1].dataset.rating);
     }
-  });
+  }, { signal });
   review.hidden = false;
   render();
+}
+
+
+const review = document.getElementById("review-card");
+if (review) {
+  mountReview(review, document.getElementById("review-finish"), JSON.parse(review.dataset.cards));
 }

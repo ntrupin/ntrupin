@@ -1,0 +1,23 @@
+{% extends "korean/base.jinja" %}
+{% block study_content %}
+<div class="blog-heading">
+  <h1>{{ heading }}</h1>
+  <form method="post" action="{{ url_for('korean.create_post') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="hidden" name="id" value="{{ new_id }}" />
+    <button type="submit">New post</button>
+  </form>
+</div>
+{% if posts %}
+<ul class="blog-posts">
+  {% for post in posts %}
+  <li>
+    <a href="{{ url_for('korean.post', post_id=post.id) }}">{{ post.label }}</a>
+    <time datetime="{{ post.date }}">{{ post.date }}</time>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="study-meta">No posts yet.</p>
+{% endif %}
+{% endblock %}

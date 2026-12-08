@@ -1,0 +1,8 @@
+{% include "korean/study_rows.jinja" %}
+{% if page > 1 or result.matches > page * page_size %}
+<nav class="study-pages" aria-label="Reference result pages">
+  {% if page > 1 %}<button class="text-button" type="button" data-page="{{ page - 1 }}">Previous</button>{% endif %}
+  {% if result['items'] %}<span>{{ (page - 1) * page_size + 1 }}–{{ [page * page_size, result.matches] | min }} of {{ '{:,}'.format(result.matches) }}</span>{% endif %}
+  {% if result.matches > page * page_size %}<button class="text-button" type="button" data-page="{{ page + 1 }}">Next</button>{% endif %}
+</nav>
+{% endif %}

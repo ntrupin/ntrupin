@@ -1,0 +1,47 @@
+{% extends "korean/base.jinja" %}
+{% block study_head %}
+<script defer src="{{ url_for('static', filename='js/korean_stories.js') }}"></script>
+{% endblock %}
+{% block study_content %}
+<h1>Stories</h1>
+{% if error %}<p class="story-error" role="alert">{{ error }}</p>{% endif %}
+<form method="post" class="study-controls story-setup" data-story-form>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <input type="hidden" name="id" value="{{ form.id }}" />
+  <label>Difficulty
+    <select name="difficulty">
+      {% for value, label in difficulties.items() %}
+      <option value="{{ value }}"{% if form.difficulty == value %} selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Theme
+    <select name="theme">
+      {% for value, label in themes.items() %}
+      <option value="{{ value }}"{% if form.theme == value %} selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label class="story-premise">Premise (optional)
+    <input name="premise" maxlength="280" value="{{ form.premise }}" placeholder="A phone rings in an empty room" />
+  </label>
+  <button type="submit">Start a story</button>
+  <span class="study-meta" role="status" data-story-status></span>
+</form>
+<section class="story-library" aria-labelledby="saved-stories">
+  <h2 id="saved-stories">Saved stories</h2>
+  {% for story in stories %}
+  <article>
+    <a href="{{ url_for('korean.story', story_id=story.id) }}" lang="ko">{{ story.title }}</a>
+    {% set date = story_date(story.created_at) %}
+    <p class="study-meta"><time datetime="{{ date }}">{{ date }}</time> · {{ difficulties[story.difficulty] }} · {{ 'Complete' if story.status == 'completed' else 'In progress' }}</p>
+  </article>
+  {% else %}<p>Stories are saved as you write.</p>{% endfor %}
+  {% if page > 1 or more %}
+  <nav class="study-pages" aria-label="Saved story pages">
+    {% if page > 1 %}<a href="{{ url_for('korean.stories', page=page-1) }}">Previous</a>{% endif %}
+    {% if more %}<a href="{{ url_for('korean.stories', page=page+1) }}">Next</a>{% endif %}
+  </nav>
+  {% endif %}
+</section>
+{% endblock %}
